@@ -1,0 +1,5 @@
+# Verified 2026-10-16 on Windows/Python 3.11 with mcp 1.30.0 and loguru 0.7.3
+# (stdio SDK tests, live MCP->HTTP test and upstream VTuber ToolExecutor test).
+# Exact tested set: requirements-nav-mcp.lock.txt (Windows-specific pins included).
+mcp>=1.6,<2
+loguru>=0.7,<1

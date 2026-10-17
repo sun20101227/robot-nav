@@ -1,0 +1,26 @@
+.gradle/
+.tools/
+**/build/
+**/.pio/
+local.properties
+*.iml
+.idea/
+*.log
+web/.data/
+web/.dual-data/
+nodes/__pycache__/
+web/.test-data/
+.docs-env/
+docs/.render-check/
+web/.nav-sim-data/
+web/.nav-sim-preview/
+web/.nav-sim-preview-playground/
+nav-core/build/
+.docs-env.stale-*/
+firmware/esp32/.build/
+dist/
+*.zip
+__pycache__/
+# Credentials of any local run: never commit (access.json, *.token)
+**/access.json
+**/*.token

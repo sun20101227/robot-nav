@@ -1,0 +1,42 @@
+{
+  "apiVersion": "1.0",
+  "scope": "restricted-navigation-integration",
+  "mode": "network-simulation",
+  "hardwareEnabled": false,
+  "authentication": {"header": "Authorization", "scheme": "Bearer", "assistantCredentialFile": "assistant.token", "writeHeaders": {"Content-Type": "application/json", "X-Robot-Request": "1"}},
+  "units": {"position": "m", "angle": "rad", "duration": "ms"},
+  "coordinateFrame": "configured local map; not GPS, ROS odom or camera coordinates",
+  "timeSemantics": "remainingMs is a server-monotonic duration, not a wall-clock timestamp or proof of command generation age",
+  "capabilityOperations": {
+    "assistant": ["get_navigation_state", "propose_navigation_goal", "stop_navigation"],
+    "controller": ["read_state", "read_config", "save_config", "acquire_control", "control", "manage_nodes", "read_logs"],
+    "node": ["read_own_view", "report_own_status"]
+  },
+  "endpoints": [
+    {"method": "GET", "path": "/api/capabilities", "roles": ["controller", "assistant", "node"], "response": "capabilities", "effect": "none; does not grant or renew control"},
+    {"method": "GET", "path": "/api/assistant/state", "roles": ["assistant"], "response": "assistantState", "effect": "read only; does not renew control"},
+    {"method": "POST", "path": "/api/assistant/goal", "roles": ["assistant"], "request": "goalRequest", "response": "assistantState", "effect": "replaces one pending goal; human adoption, planning and explicit start still required"},
+    {"method": "POST", "path": "/api/assistant/stop", "roles": ["assistant"], "request": "emptyRequest", "response": "assistantState", "effect": "software lock and lease revocation; not a physical emergency stop; no automatic retry"}
+  ],
+  "errors": {"400": "malformed JSON or URL", "401": "invalid credential", "403": "role, origin or required header rejected", "404": "unknown route", "405": "method rejected", "409": "stale boot/config/lease or unavailable state", "413": "request too large", "415": "JSON content type required", "422": "invalid fields or target", "429": "ordinary request quota exhausted; authenticated assistant POST stop is exempt", "500": "internal failure; outcome unconfirmed", "503": "clock or persistence failure; outcome unconfirmed"},
+  "limits": {"proposalTtlMs": 30000, "controlLeaseMs": 1500},
+  "schemas": {
+    "point": {"type": "array", "minItems": 2, "maxItems": 2, "items": {"type": "number", "minimum": -1000, "maximum": 1000}},
+    "emptyRequest": {"type": "object", "additionalProperties": false, "properties": {}},
+    "goalRequest": {"type": "object", "additionalProperties": false, "required": ["bootId", "configRevision", "target"], "properties": {"bootId": {"type": "string", "format": "uuid"}, "configRevision": {"type": "integer", "minimum": 0}, "target": {"$ref": "#/schemas/point"}}},
+    "pendingGoal": {"type": "object", "additionalProperties": false, "required": ["id", "bootId", "configRevision", "target", "remainingMs"], "properties": {"id": {"type": "string", "format": "uuid"}, "bootId": {"type": "string", "format": "uuid"}, "configRevision": {"type": "integer", "minimum": 0}, "target": {"$ref": "#/schemas/point"}, "remainingMs": {"type": "number", "minimum": 0, "maximum": 30000}}},
+    "assistantState": {"type": "object", "additionalProperties": false, "required": ["bootId", "configRevision", "simulationOnly", "hardwareEnabled", "state", "reason", "pose", "target", "pendingGoal"], "properties": {
+      "bootId": {"type": "string", "format": "uuid"}, "configRevision": {"type": "integer", "minimum": 0}, "simulationOnly": {"const": true}, "hardwareEnabled": {"const": false},
+      "state": {"enum": ["IDLE", "READY", "RUNNING", "PAUSED", "ARRIVED", "LOCKED"]}, "reason": {"type": "string"},
+      "pose": {"type": "object", "additionalProperties": false, "required": ["x", "y", "yaw"], "properties": {"x": {"type": "number"}, "y": {"type": "number"}, "yaw": {"type": "number"}}},
+      "target": {"anyOf": [{"type": "null"}, {"$ref": "#/schemas/point"}]}, "pendingGoal": {"anyOf": [{"type": "null"}, {"$ref": "#/schemas/pendingGoal"}]}
+    }},
+    "capabilities": {"type": "object", "additionalProperties": false, "required": ["apiVersion", "mode", "hardwareEnabled", "role", "operations", "units", "limits", "requiresHumanApproval"], "properties": {
+      "apiVersion": {"const": "1.0"}, "mode": {"const": "network-simulation"}, "hardwareEnabled": {"const": false}, "role": {"enum": ["assistant", "controller", "node"]},
+      "operations": {"type": "array", "items": {"type": "string"}, "uniqueItems": true},
+      "units": {"const": {"position": "m", "angle": "rad", "duration": "ms"}},
+      "limits": {"const": {"proposalTtlMs": 30000, "controlLeaseMs": 1500}}, "requiresHumanApproval": {"const": true}
+    }}
+  },
+  "integrationRules": ["Reject unsupported major API versions before normal integration work.", "Never expose a controller credential to an LLM tool.", "A successful proposal is not authorization to move.", "After timeout or a failed stop, report an unconfirmed outcome rather than claiming physical safety.", "Future ROS adapters must explicitly map coordinate frames; no ROS messages, localization input or velocity actuator interface is implemented here."]
+}

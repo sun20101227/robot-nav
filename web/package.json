@@ -1,0 +1,12 @@
+{
+  "name": "robot-nav-workbench",
+  "version": "0.2.0",
+  "private": true,
+  "type": "module",
+  "description": "Offline simulation and settings workbench; no real motor transport",
+  "engines": { "node": ">=20" },
+  "scripts": {
+    "start": "node server.mjs",
+    "test": "node --test tests/*.test.mjs"
+  }
+}

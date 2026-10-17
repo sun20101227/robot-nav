@@ -1,0 +1,50 @@
+:root {
+  --bg: #f4f6f8; --panel: #ffffff; --ink: #1d2b36; --muted: #5a6b77; --line: #d5dee5;
+  --accent: #0f6e7a; --accent-ink: #ffffff; --warn: #b8740a; --danger: #b23a3a; --ok: #2f7d4f;
+  --radius: 12px; font-family: system-ui, "Microsoft YaHei", "PingFang SC", sans-serif;
+}
+@media (prefers-color-scheme: dark) {
+  :root { --bg: #11181d; --panel: #1b252c; --ink: #e6edf2; --muted: #9db0bd; --line: #2c3a44; --accent: #3aa7b3; --accent-ink: #0b1215; }
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; background: var(--bg); color: var(--ink); }
+body { padding: 12px 16px 96px; max-width: 980px; margin: 0 auto; -webkit-text-size-adjust: 100%; }
+h1 { font-size: 18px; margin: 4px 0 10px; }
+h2 { font-size: 15px; margin: 0 0 8px; }
+.panel { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); padding: 12px; margin-bottom: 12px; }
+.row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+.grow { flex: 1 1 auto; min-width: 0; }
+.muted { color: var(--muted); font-size: 13px; }
+.pill { display: inline-block; padding: 3px 10px; border-radius: 999px; font-weight: 600; font-size: 13px; border: 1px solid var(--line); }
+.pill.LOCKED { background: #f8e6e6; color: var(--danger); border-color: #e7b8b8; }
+.pill.RUNNING, .pill.STARTING { background: #e4f2e9; color: var(--ok); border-color: #b9dcc6; }
+.pill.READY, .pill.PAUSED, .pill.ARRIVED, .pill.IDLE, .pill.PLANNING { background: #e3f1f3; color: var(--accent); border-color: #b7dbe0; }
+.flags span { font-size: 12px; margin-right: 8px; white-space: nowrap; }
+.flags .bad { color: var(--danger); font-weight: 600; }
+.flags .good { color: var(--ok); }
+button, input, select { font: inherit; }
+button { min-height: 44px; padding: 0 14px; border-radius: 10px; border: 1px solid var(--line); background: var(--panel); color: var(--ink); cursor: pointer; }
+button.primary { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); }
+button:disabled { opacity: .45; cursor: not-allowed; }
+input[type=text], input[type=password], input[type=number] { min-height: 44px; padding: 0 10px; border-radius: 10px; border: 1px solid var(--line); background: var(--bg); color: var(--ink); width: 100%; }
+#stop { position: fixed; left: 16px; right: 16px; bottom: 14px; height: 64px; font-size: 22px; font-weight: 700; border: none;
+  background: var(--danger); color: #fff; border-radius: 16px; box-shadow: 0 6px 18px rgba(0,0,0,.25); max-width: 948px; margin: 0 auto; }
+canvas { width: 100%; height: auto; display: block; border-radius: 10px; background: var(--bg); touch-action: none; }
+.reason { font-size: 14px; margin-top: 6px; }
+.slide { position: relative; height: 52px; border-radius: 26px; background: var(--bg); border: 1px solid var(--line); user-select: none; touch-action: none; }
+.slide .label { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; color: var(--muted); font-size: 14px; pointer-events: none; }
+.slide .knob { position: absolute; top: 3px; left: 3px; width: 46px; height: 44px; border-radius: 22px; background: var(--ok); color: #fff;
+  display: flex; align-items: center; justify-content: center; font-weight: 700; }
+.slide.disabled .knob { background: var(--muted); }
+.joy { width: 180px; height: 180px; border-radius: 50%; border: 2px dashed var(--line); position: relative; touch-action: none; margin: 0 auto; }
+.hold { touch-action: none; user-select: none; -webkit-user-select: none; min-width: 7em; min-height: 3em; }
+.row.turn { justify-content: center; margin-top: 12px; }
+.joy .stick { position: absolute; width: 64px; height: 64px; border-radius: 50%; background: var(--accent); left: 58px; top: 58px; }
+.hidden { display: none !important; }
+.list div { display: flex; justify-content: space-between; align-items: center; gap: 8px; padding: 6px 0; border-bottom: 1px solid var(--line); }
+.goal { border-left: 4px solid var(--warn); }
+.code { font-size: 32px; letter-spacing: 6px; font-weight: 700; }
+.display body, body.display { max-width: none; padding-bottom: 16px; }
+body.display .big { font-size: 28px; }
+[data-gap] { margin-top: 8px; }
+[data-gap-bottom] { margin-bottom: 8px; }
