@@ -28,6 +28,11 @@
 #ifndef ROBOT_MAX_WHEEL_MM_S
 #define ROBOT_MAX_WHEEL_MM_S 200
 #endif
+// Tilt lock (pitch or roll) in mrad: 175 = 10 degrees. The IMU HAL does not exist yet, so the core
+// reports FaultTilt (no valid attitude) and stays locked, which is the intended fail-safe.
+#ifndef ROBOT_TILT_LIMIT_MRAD
+#define ROBOT_TILT_LIMIT_MRAD 175
+#endif
 #if ROBOT_ENABLE_MOTORS != 0
 #error "No reviewed motor HAL or wiring exists. Motor enable is forbidden."
 #endif
@@ -39,7 +44,7 @@ namespace {
 // Intentionally no pin map, pinMode, digitalWrite, PWM, motor driver or fake
 // healthy safety inputs. The independent physical E-stop must remove motor
 // power/driver enable electrically; this software cannot replace that circuit.
-robot::SafetyCore safety(false, ROBOT_ENVELOPE_RADIUS_MM, ROBOT_ENABLE_REMOTE_START != 0);
+robot::SafetyCore safety(false, ROBOT_ENVELOPE_RADIUS_MM, ROBOT_ENABLE_REMOTE_START != 0, ROBOT_TILT_LIMIT_MRAD);
 robot::StreamParser parser;
 robot::DisabledUltrasonicHal ultrasonic_hal;
 robot::UltrasonicScheduler ultrasonics(ultrasonic_hal, safety);

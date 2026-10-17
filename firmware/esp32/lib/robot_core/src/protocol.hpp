@@ -19,13 +19,13 @@ enum class MessageType : uint8_t { Stop = 1, ArmRequest = 2, Velocity = 3, Statu
 static const std::size_t kVelocityPayload = 6;
 static const int16_t kMaxAxisMmS = 150;
 static const int16_t kMaxAngularMradS = 300;
-static const std::size_t kStatusPayload = 42;
+static const std::size_t kStatusPayload = 48;
 static const std::size_t kStatusClearances = 8;  // FL, FR, RF, RR, BR, BL, LB, LF
 static const std::size_t kWheelCount = 4;        // FL, FR, RL, RR
 enum StatusState : uint8_t { StatusLocked = 0, StatusIdle = 1, StatusArmed = 2, StatusRunning = 3 };
 enum StatusFlag : uint8_t {
     FlagRemoteStartKey = 1u << 0, FlagEstopReceiverOnline = 1u << 1, FlagEstopReleased = 1u << 2,
-    FlagDriveFault = 1u << 3, FlagHalReady = 1u << 4
+    FlagDriveFault = 1u << 3, FlagHalReady = 1u << 4, FlagImuValid = 1u << 5
 };
 struct StatusReport {
     uint8_t state;
@@ -36,6 +36,9 @@ struct StatusReport {
     uint8_t bumper_mask;
     int32_t encoder[kWheelCount];
     uint32_t mcu_ms;
+    int16_t pitch_mrad;       // nose up positive
+    int16_t roll_mrad;        // left side up positive
+    int16_t yaw_rate_mrad_s;  // counter-clockwise positive
     StatusReport();
 };
 

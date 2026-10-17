@@ -221,10 +221,10 @@ private fun Checks.policyAndLinkChecks() {
         val s=StatusFrame(0x12345678,9,StatusFrame.STATE_ARMED,0x17,0x0102,intArrayOf(1,500,800,65535,0,1,2,3),0xfd,0x81,
             longArrayOf(-5,70000,0,-1),0xfffffffeL)
         val bytes=WireProtocol.encode(StatusFrame.encode(s))
-        check(bytes.size==16+42)
+        check(bytes.size==16+48)
         val parsed=FrameParser().feed(byteArrayOf(0,0x5a)+bytes)
         check(StatusFrame.decode(parsed.single())==s) { "status changed" }
-        check(StatusFrame.decode(WireFrame(WireProtocol.STATUS,1,1,ByteArray(42).also { it[0]=4 }))==null) { "unknown state accepted" }
+        check(StatusFrame.decode(WireFrame(WireProtocol.STATUS,1,1,ByteArray(48).also { it[0]=4 }))==null) { "unknown state accepted" }
         rejects("five ranges") { StatusFrame(1,0,0,0,0,IntArray(5),0,0,LongArray(4),0) }
         rejects("two encoders") { StatusFrame(1,0,0,0,0,IntArray(8),0,0,LongArray(2),0) }
         for(t in listOf(WireProtocol.CLEAR_REQUEST,WireProtocol.START_REQUEST)) check(WireProtocol.decode(WireProtocol.encode(WireFrame(t,3,7)))!=null)
@@ -345,5 +345,5 @@ private fun Checks.closedLoopChecks() {
 }
 
 internal fun navChecks(c:Checks) {
-    c.planChecks(); c.trackChecks(); c.localizationV2Checks(); c.policyAndLinkChecks(); c.closedLoopChecks(); c.lidarChecks(); c.holonomicChecks(); c.followChecks(); c.gnssChecks()
+    c.planChecks(); c.trackChecks(); c.localizationV2Checks(); c.policyAndLinkChecks(); c.closedLoopChecks(); c.lidarChecks(); c.holonomicChecks(); c.followChecks(); c.gnssChecks(); c.tiltChecks()
 }

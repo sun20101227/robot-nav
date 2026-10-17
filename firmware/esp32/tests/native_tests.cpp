@@ -725,16 +725,17 @@ void testStatusGolden() {
     ++tests;
     // Same bytes as tests/check_vectors.py and nav-core CoreChecks (three independent encoders).
     const uint8_t golden[] = {
-        0xa5,0x5a,0x02,0x04,0x2a,0x00,0x07,0x00,0x00,0x00,0x44,0x33,0x22,0x11,0x03,0x17,0x02,0x01,0x01,0x00,0xf4,0x01,0x20,0x03,0xff,0xff,0x00,0x00,0xb0,0x04,0xa0,0x0f,0xfa,0x00,0xfd,0x02,0xfb,0xff,0xff,0xff,0x70,0x11,0x01,0x00,0x00,0x00,0x00,0x80,0xff,0xff,0xff,0x7f,0xfe,0xff,0xff,0xff,0x20,0xc8
+        0xa5,0x5a,0x02,0x04,0x30,0x00,0x07,0x00,0x00,0x00,0x44,0x33,0x22,0x11,0x03,0x37,0x02,0x01,0x01,0x00,0xf4,0x01,0x20,0x03,0xff,0xff,0x00,0x00,0xb0,0x04,0xa0,0x0f,0xfa,0x00,0xfd,0x02,0xfb,0xff,0xff,0xff,0x70,0x11,0x01,0x00,0x00,0x00,0x00,0x80,0xff,0xff,0xff,0x7f,0xfe,0xff,0xff,0xff,0x51,0xff,0xff,0x7f,0x00,0x80,0xe7,0xe5
     };
     StatusReport r;
-    r.state = StatusRunning; r.flags = 0x17; r.faults = 0x0102;
+    r.state = StatusRunning; r.flags = 0x37; r.faults = 0x0102;
     const uint16_t clearance[kStatusClearances] = {1, 500, 800, 65535, 0, 1200, 4000, 250};
     for (std::size_t i = 0; i < kStatusClearances; ++i) r.clearance_mm[i] = clearance[i];
     r.valid_mask = 0xfd; r.bumper_mask = 0x02;
     const int32_t encoders[kWheelCount] = {-5, 70000, std::numeric_limits<int32_t>::min(), std::numeric_limits<int32_t>::max()};
     for (std::size_t i = 0; i < kWheelCount; ++i) r.encoder[i] = encoders[i];
     r.mcu_ms = 0xfffffffeu;
+    r.pitch_mrad = -175; r.roll_mrad = 32767; r.yaw_rate_mrad_s = -32768;
     uint8_t bytes[kMaxFrameSize] = {};
     assert(sizeof golden == kHeaderSize + kStatusPayload + 2 && sizeof golden <= kMaxFrameSize);
     assert(encodeStatus(r, 7, kSession, bytes, sizeof bytes) == sizeof golden);
@@ -938,6 +939,50 @@ void testWheelPi() {
     assert(negative.update(100.0f, 0.0f, 0.01f) == 0);
 }
 
+void testTiltLatches() {
+    ++tests;
+    const uint16_t limit = 175;  // 10 degrees
+    ImuReading level; level.valid = true; level.measured_at_ms = 0;
+    // Without an IMU reading the core refuses to clear at all.
+    SafetyCore blind(true, 689, false, limit); ready(blind, 0);
+    assert(blind.receive(holo(1, 0, 0, 0), 0));
+    assert(!blind.localClearFault(0) && (blind.faults() & FaultTilt));
+    const int16_t cases[][2] = {{176, 0}, {-176, 0}, {0, 176}, {0, -176}};
+    for (std::size_t k = 0; k < 4; ++k) {
+        SafetyCore c(true, 689, false, limit);
+        ready(c, 0); c.updateImu(level, 0);
+        assert(c.receive(holo(1, 0, 0, 0), 0) && c.localClearFault(0));
+        assert(c.receive(command(MessageType::ArmRequest, 2), 0) && c.physicalStart(0));
+        assert(c.receive(holo(3, 80, 0, 0), 10));
+        ImuReading edge = level; edge.measured_at_ms = 10; edge.pitch_mrad = 175; edge.roll_mrad = -175;
+        c.updateImu(edge, 10);
+        assert(c.output(10).enabled);  // exactly at the limit is still allowed
+        ImuReading tipped = level; tipped.measured_at_ms = 20;
+        tipped.pitch_mrad = cases[k][0]; tipped.roll_mrad = cases[k][1];
+        c.updateImu(tipped, 20);
+        stationary(c, 20);
+        assert(c.latched() && (c.faults() & FaultTilt));
+        // Levelling out again never resumes by itself.
+        ImuReading back = level; back.measured_at_ms = 30; c.updateImu(back, 30);
+        assert(c.receive(holo(4, 80, 0, 0), 30)); stationary(c, 30);
+    }
+    // A stale or invalid IMU latches too.
+    SafetyCore stale(true, 689, false, limit); ready(stale, 0); stale.updateImu(level, 0);
+    assert(stale.receive(holo(1, 0, 0, 0), 0) && stale.localClearFault(0));
+    stale.tick(199); assert(!(stale.faults() & FaultTilt));
+    stale.tick(200); assert(stale.faults() & FaultTilt);
+    // STATUS carries attitude only while the reading is valid and fresh.
+    SafetyCore s(true, 689, false, limit); ready(s, 0);
+    ImuReading a = level; a.pitch_mrad = 12; a.roll_mrad = -7; a.yaw_rate_mrad_s = 33; s.updateImu(a, 0);
+    StatusReport r = s.statusReport(10);
+    assert((r.flags & FlagImuValid) && r.pitch_mrad == 12 && r.roll_mrad == -7 && r.yaw_rate_mrad_s == 33);
+    r = s.statusReport(250);
+    assert(!(r.flags & FlagImuValid) && r.pitch_mrad == 0);
+    // tilt_limit 0 (no IMU fitted) keeps the previous behaviour.
+    SafetyCore none(true, 689); ready(none, 0);
+    assert(none.receive(holo(1, 0, 0, 0), 0) && none.localClearFault(0));
+}
+
 int main() {
 #ifdef NDEBUG
 #error "Native safety tests require enabled assert(). Do not define NDEBUG."
@@ -968,6 +1013,7 @@ int main() {
     testBumperLatches();
     testMecanumInverse();
     testWheelPi();
+    testTiltLatches();
     std::printf("PASS: %u native assert test groups\n", tests);
     return 0;
 }

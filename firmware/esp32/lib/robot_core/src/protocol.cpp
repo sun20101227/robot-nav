@@ -30,7 +30,7 @@ bool inRange(int16_t value, int16_t limit) { return value >= -limit && value <= 
 Frame::Frame() : version(kProtocolVersion), type(MessageType::Stop), payload_length(0),
                  sequence(0), session(0), payload() {}
 StatusReport::StatusReport() : state(StatusLocked), flags(0), faults(0), clearance_mm(), valid_mask(0),
-                               bumper_mask(0), encoder(), mcu_ms(0) {}
+                               bumper_mask(0), encoder(), mcu_ms(0), pitch_mrad(0), roll_mrad(0), yaw_rate_mrad_s(0) {}
 
 int16_t readI16LE(const uint8_t* bytes) {
     const uint16_t u = readU16(bytes);
@@ -114,6 +114,9 @@ std::size_t encodeStatus(const StatusReport& r, uint32_t sequence, uint32_t sess
     p[21] = r.bumper_mask;
     for (std::size_t i = 0; i < kWheelCount; ++i) writeU32(p + 22 + 4 * i, static_cast<uint32_t>(r.encoder[i]));
     writeU32(p + 38, r.mcu_ms);
+    writeI16LE(p + 42, r.pitch_mrad);
+    writeI16LE(p + 44, r.roll_mrad);
+    writeI16LE(p + 46, r.yaw_rate_mrad_s);
     writeU16(bytes + kHeaderSize + kStatusPayload, crc16CcittFalse(bytes + 2, 12 + kStatusPayload));
     return size;
 }

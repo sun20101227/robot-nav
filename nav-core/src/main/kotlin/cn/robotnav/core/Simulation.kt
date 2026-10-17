@@ -25,6 +25,9 @@ class SimEsp32(val robot:RobotGeometry,seed:Int=1) {
     var commandLateral=0.0; private set
     var ranges=DoubleArray(WireProtocol.ULTRASONIC_COUNT) { 4.0 }; var rangesValid=true
     var bumperMask=0
+    /** IMU stand-in: attitude from the terrain under the car, gyro yaw rate from the plant. */
+    var imuValid=true; var pitchRad=0.0; var rollRad=0.0; var yawRateRadps=0.0
+    val tiltLimitRad=0.175
     /** FL, FR, RL, RR counts as reported in STATUS. */
     val encoders=LongArray(WireProtocol.WHEEL_COUNT)
     private fun latch(bit:Int) { faults=faults or bit; state=StatusFrame.STATE_LOCKED; commandLinear=0.0; commandAngular=0.0; commandLateral=0.0 }
@@ -57,6 +60,7 @@ class SimEsp32(val robot:RobotGeometry,seed:Int=1) {
             else if(!rangesValid) latch(8)
             else if(ranges.any { it<=0.5 }) latch(16)
             else if(bumperMask!=0) latch(0x2000)
+            else if(!imuValid || abs(pitchRad)>tiltLimitRad || abs(rollRad)>tiltLimitRad) latch(0x4000)
         }
         if(state!=StatusFrame.STATE_RUNNING) return MotionCommand.STOP
         // Same rule as firmware SafetyCore::output: one factor scales all three components.
@@ -73,9 +77,12 @@ class SimEsp32(val robot:RobotGeometry,seed:Int=1) {
         if(estopOnline) flags=flags or StatusFrame.FLAG_ESTOP_RX_ONLINE
         if(estopReleased) flags=flags or StatusFrame.FLAG_ESTOP_RELEASED
         if(halReady) flags=flags or StatusFrame.FLAG_HAL_READY
+        if(imuValid) flags=flags or StatusFrame.FLAG_IMU_VALID
+        fun mrad(r:Double)=if(imuValid) (r*1000).roundToInt().coerceIn(-32768,32767) else 0
         val mm=IntArray(WireProtocol.ULTRASONIC_COUNT) { (ranges[it]*1000).toInt().coerceIn(0,65535) }
         val status=StatusFrame(session,statusSeq++,state,flags,faults and 0xffff,mm,if(rangesValid) 0xff else 0,bumperMask,
-            LongArray(WireProtocol.WHEEL_COUNT) { encoders[it].toInt().toLong() },nowMs and 0xffffffffL)
+            LongArray(WireProtocol.WHEEL_COUNT) { encoders[it].toInt().toLong() },nowMs and 0xffffffffL,
+            mrad(pitchRad),mrad(rollRad),mrad(yawRateRadps))
         return WireProtocol.encode(StatusFrame.encode(status))
     }
 }
@@ -263,6 +270,8 @@ class SimHarness(val map:MapData,start:Pose2,val config:NavConfig=NavConfig(),se
     /** Present when the site uses RTK (config.gnss); its knobs inject float fixes, stale corrections and so on. */
     val gnss=config.gnss?.let { SimGnss(it) }
     var gnssEnabled=true
+    /** Ground slope under a world point: (rise per metre toward +x, toward +y) as angles in rad. Flat by default. */
+    var terrain:(Vec2)->Pair<Double,Double> = { 0.0 to 0.0 }
     val ld19Driver=Ld19Driver(simLd19.mount,config.robot)
     fun step(dtMs:Long=50) {
         nowMs+=dtMs
@@ -270,6 +279,8 @@ class SimHarness(val map:MapData,start:Pose2,val config:NavConfig=NavConfig(),se
         plant.step(applied,dtMs/1000.0,nowMs)
         maxEnvelopeSeen=max(maxEnvelopeSeen,config.robot.envelopeSpeed(plant.linear,plant.angular,plant.lateral))
         plant.wheelTicks().copyInto(mcu.encoders)
+        val (sx,sy)=terrain(plant.pose.position); val c=cos(plant.pose.yaw); val s=sin(plant.pose.yaw)
+        mcu.pitchRad=sx*c+sy*s; mcu.rollRad=-sx*s+sy*c; mcu.yawRateRadps=plant.angular
         movePerson(dtMs/1000.0)
         mcu.ranges=simulatedRanges(world,config.robot,plant.pose)
         if(serialConnected) mcu.statusBytes(nowMs)?.let { nav.onSerialBytes(it,nowMs) }

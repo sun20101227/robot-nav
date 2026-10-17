@@ -55,8 +55,19 @@ enum Fault : uint32_t {
     FaultMotionLimit = 1u << 10,
     FaultRemoteKey = 1u << 11,
     FaultEstopReceiver = 1u << 12,
-    FaultCollision = 1u << 13
+    FaultCollision = 1u << 13,
+    FaultTilt = 1u << 14
 };
+// Body attitude from the IMU (gravity-referenced pitch/roll, gyro yaw rate).
+struct ImuReading {
+    bool valid;
+    int16_t pitch_mrad;
+    int16_t roll_mrad;
+    int16_t yaw_rate_mrad_s;
+    uint32_t measured_at_ms;
+    ImuReading() : valid(false), pitch_mrad(0), roll_mrad(0), yaw_rate_mrad_s(0), measured_at_ms(0) {}
+};
+static const uint32_t kImuFreshnessMs = 200;
 
 // No pins, dynamic allocation, Arduino dependencies, or autonomous recovery.
 // Local event methods MUST NOT be wired to network/serial commands.
@@ -65,14 +76,17 @@ public:
     // A zero radius forbids turning; nonzero geometry is only for reviewed integrations/tests.
     // remote_start_enabled: CLEAR/START requests from the host are honoured, but only while the
     // remote-start key is on and the wireless e-stop receiver is online and released (protocol v2).
+    // tilt_limit_mrad: 0 = no IMU fitted; otherwise the IMU must be valid, fresh (<200 ms) and both pitch
+    // and roll within the limit, or the core latches FaultTilt (a top-heavy screen tips over easily).
     explicit SafetyCore(bool local_reset_enabled = false, uint16_t envelope_radius_mm = 0,
-                        bool remote_start_enabled = false);
+                        bool remote_start_enabled = false, uint16_t tilt_limit_mrad = 0);
     // Trusted out-of-band simulation hook only. Real session establishment is
     // NOT implemented. The caller must supply a nonzero, fresh boot/connection ID.
     bool establishSession(uint32_t session);
     void disconnect();
     void setInputs(const SafetyInputs& inputs, uint32_t now_ms);
     void updateClearance(std::size_t index, const ClearanceReading& reading, uint32_t now_ms);
+    void updateImu(const ImuReading& reading, uint32_t now_ms);
     // Frame must come from decodeFrame/StreamParser (CRC already checked).
     // Structural/range/session/sequence checks are repeated before acceptance.
     bool receive(const Frame& frame, uint32_t now_ms);
@@ -104,6 +118,8 @@ private:
     bool local_reset_enabled_;
     uint16_t envelope_radius_mm_;
     bool remote_start_enabled_;
+    uint16_t tilt_limit_mrad_;
+    ImuReading imu_;
     bool latched_;
     bool armed_;
     bool arm_pending_;

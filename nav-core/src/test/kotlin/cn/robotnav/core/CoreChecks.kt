@@ -716,17 +716,18 @@ private fun wireChecks(c: Checks) {
         check(command != null); near(command.linearMps, 0.15, "mm/s"); near(command.lateralMps, -0.15, "vy mm/s")
         near(command.angularRadps, -0.3, "mrad/s")
     }
-    c.test("WireProtocol / STATUS v2 golden (42-byte payload, 8 clearances, 4 encoders)") {
-        val golden = hex("""A5 5A 02 04 2A 00 07 00 00 00 44 33 22 11 03 17 02 01 01 00 F4 01 20 03 FF FF 00 00 B0 04 A0 0F FA 00 FD 02 FB FF FF FF 70 11 01 00 00 00 00 80 FF FF FF 7F FE FF FF FF 20 C8""")
-        val status = StatusFrame(0x11223344L, 7, StatusFrame.STATE_RUNNING, 0x17, 0x0102,
+    c.test("WireProtocol / STATUS v2 golden (48-byte payload, 8 clearances, 4 encoders, IMU)") {
+        val golden = hex("""A5 5A 02 04 30 00 07 00 00 00 44 33 22 11 03 37 02 01 01 00 F4 01 20 03 FF FF 00 00 B0 04 A0 0F FA 00 FD 02 FB FF FF FF 70 11 01 00 00 00 00 80 FF FF FF 7F FE FF FF FF 51 FF FF 7F 00 80 E7 E5""")
+        val status = StatusFrame(0x11223344L, 7, StatusFrame.STATE_RUNNING, 0x37, 0x0102,
             intArrayOf(1, 500, 800, 65535, 0, 1200, 4000, 250), 0xfd, 0x02,
-            longArrayOf(-5, 70000, Int.MIN_VALUE.toLong(), Int.MAX_VALUE.toLong()), 0xfffffffeL)
+            longArrayOf(-5, 70000, Int.MIN_VALUE.toLong(), Int.MAX_VALUE.toLong()), 0xfffffffeL, -175, 32767, -32768)
         val encoded = WireProtocol.encode(StatusFrame.encode(status))
         check(encoded.contentEquals(golden)) { "Expected ${golden.hexText()}, got ${encoded.hexText()}" }
         check(rawWire(4, 7, 0x11223344L, golden.copyOfRange(14, golden.size - 2)).contentEquals(golden)) { "Independent builder disagrees" }
         val decoded = StatusFrame.decode(WireProtocol.decode(golden)!!)
         check(decoded == status) { "STATUS roundtrip changed" }
-        check(decoded!!.bumperMask == 2 && decoded.rangeValid(0) && !decoded.rangeValid(1) && !decoded.allRangesValid)
+        check(decoded!!.imuValid && decoded.pitchMrad == -175 && decoded.yawRateMradps == -32768)
+        check(decoded.bumperMask == 2 && decoded.rangeValid(0) && !decoded.rangeValid(1) && !decoded.allRangesValid)
     }
     c.test("WireProtocol / unsigned sequence and session endpoints") {
         for (sequence in listOf(0L, 0xffffffffL)) for (session in listOf(1L, 0xffffffffL)) {
@@ -805,7 +806,7 @@ private fun wireChecks(c: Checks) {
         "v1 velocity length 4" to hex("A5 5A 02 03 04 00"),
         "STOP payload length 4" to rawWire(type = 1, payload = ByteArray(4)),
         "VELOCITY payload length 0" to rawWire(type = 3),
-        "reserved plausible length 48" to hex("A5 5A 02 04 30 00"))
+        "STATUS with a wrong length 47" to hex("A5 5A 02 04 2F 00"))
     for ((name, bad) in malformedStreams) c.test("FrameParser / recovery after $name") {
         val parser = FrameParser(); val frames = parser.feed(bad + stopBytes)
         check(frames.size == 1) { "$name yielded ${frames.size} frames, expected only following STOP" }

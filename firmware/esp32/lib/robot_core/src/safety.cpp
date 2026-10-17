@@ -1,9 +1,10 @@
 #include "safety.hpp"
 
 namespace robot {
-SafetyCore::SafetyCore(bool local_reset_enabled, uint16_t envelope_radius_mm, bool remote_start_enabled)
+SafetyCore::SafetyCore(bool local_reset_enabled, uint16_t envelope_radius_mm, bool remote_start_enabled,
+                       uint16_t tilt_limit_mrad)
     : local_reset_enabled_(local_reset_enabled), envelope_radius_mm_(envelope_radius_mm),
-      remote_start_enabled_(remote_start_enabled), latched_(true), armed_(false),
+      remote_start_enabled_(remote_start_enabled), tilt_limit_mrad_(tilt_limit_mrad), imu_(), latched_(true), armed_(false),
       arm_pending_(false), faults_(FaultBoot), session_(0), has_sequence_(false),
       last_sequence_(0), has_motion_(false), last_motion_ms_(0), vx_mm_s_(0), vy_mm_s_(0),
       angular_mrad_s_(0), inputs_(), readings_() {}
@@ -73,8 +74,18 @@ void SafetyCore::updateClearance(std::size_t index, const ClearanceReading& read
         latch(FaultSensor);
     else if (reading.clearance_mm <= 500) latch(FaultObstacle);
 }
+void SafetyCore::updateImu(const ImuReading& reading, uint32_t now_ms) {
+    imu_ = reading;
+    if (elapsedMs(now_ms, reading.measured_at_ms) >= kImuFreshnessMs) imu_.valid = false;
+    tick(now_ms);
+}
 uint32_t SafetyCore::environmentFaults(uint32_t now_ms) const {
     uint32_t faults = 0;
+    if (tilt_limit_mrad_ != 0) {
+        const int32_t pitch = imu_.pitch_mrad, roll = imu_.roll_mrad, limit = tilt_limit_mrad_;
+        if (!imu_.valid || elapsedMs(now_ms, imu_.measured_at_ms) >= kImuFreshnessMs ||
+            pitch > limit || pitch < -limit || roll > limit || roll < -limit) faults |= FaultTilt;
+    }
     if (!inputs_.hal_ready) faults |= FaultHal;
     if (!inputs_.physical_stop_released) faults |= FaultPhysicalStop;
     if (!inputs_.motor_fault_clear) faults |= FaultMotor;
@@ -204,6 +215,10 @@ StatusReport SafetyCore::statusReport(uint32_t now_ms) {
     if (!inputs_.motor_fault_clear) r.flags |= FlagDriveFault;
     if (inputs_.hal_ready) r.flags |= FlagHalReady;
     r.bumper_mask = inputs_.bumper_mask;
+    if (imu_.valid && elapsedMs(now_ms, imu_.measured_at_ms) < kImuFreshnessMs) {
+        r.flags |= FlagImuValid;
+        r.pitch_mrad = imu_.pitch_mrad; r.roll_mrad = imu_.roll_mrad; r.yaw_rate_mrad_s = imu_.yaw_rate_mrad_s;
+    }
     r.faults = static_cast<uint16_t>(faults_ & 0xffffu);
     for (std::size_t i = 0; i < kSensorCount; ++i) {
         r.clearance_mm[i] = readings_[i].clearance_mm;

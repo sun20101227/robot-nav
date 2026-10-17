@@ -10,13 +10,19 @@ data class NavConfig(val robot:RobotGeometry=RobotGeometry(),val thresholds:Clea
     val pathLookaheadM:Double=1.5,val manualEnabled:Boolean=false,val manualInputTtlMs:Long=300,
     val driveMode:DriveMode=DriveMode.HOLONOMIC,val follow:FollowConfig=FollowConfig(),
     /** Outdoor site: RTK receiver installation and acceptance rules; null indoors (tags only). */
-    val gnss:GnssConfig?=null) {
+    val gnss:GnssConfig?=null,
+    /** Attitude limits (the top-heavy screen): slow down from slowRad, lock from lockRad; the MCU locks at 10 deg. */
+    val tilt:TiltConfig=TiltConfig()) {
     init { require(stallMs in 50..1000 && startTimeoutMs in 200..10_000 && rolloutS in 0.0..5.0 && planningExtraMarginM>=0 && pathLookaheadM in 0.0..5.0 && manualInputTtlMs in 50..1000) }
     /**
      * Planning keeps every mapped obstacle beyond the stop threshold (plus a tracking allowance);
      * otherwise the live stop rule would halt the car next to walls it was told to pass.
      */
     val planningRobot get()= robot.copy(marginM=max(robot.marginM,thresholds.stopM+planningExtraMarginM))
+}
+
+data class TiltConfig(val imuRequired:Boolean=true,val slowRad:Double=0.07,val lockRad:Double=0.122,val slowSpeedMps:Double=0.05) {
+    init { require(slowRad>0 && lockRad>slowRad && lockRad<0.175 && slowSpeedMps in 0.01..0.1) }
 }
 
 enum class NavState { IDLE, PLANNING, READY, STARTING, RUNNING, PAUSED, ARRIVED, LOCKED }
@@ -93,6 +99,15 @@ class NavigationLoop(initialMap:MapData,val config:NavConfig,val link:Esp32Link,
     }
 
     companion object {
+        /** Firmware Fault bits (safety.hpp), in bit order. */
+        private val MCU_FAULTS=listOf("上电锁定","会话变化","收到停止命令","控制指令超时","测距无效或过期","净距不足",
+            "硬件未就绪","急停按下","驱动故障","串口协议错误","速度越限","遥控启动钥匙关闭","无线急停接收器离线","碰撞开关触发",
+            "车体倾斜或姿态传感器失效")
+        fun mcuFaultText(bits:Int):String {
+            val names=MCU_FAULTS.indices.filter { bits and (1 shl it)!=0 }.map { MCU_FAULTS[it] }
+            val unknown=bits and ((1 shl MCU_FAULTS.size)-1).inv()
+            return (names+(if(unknown!=0) listOf("未知故障位 0x%04x".format(unknown)) else emptyList())).joinToString("、")
+        }
         /** A drawn obstacle resolves the fault when it covers every blocking point to within this distance. */
         const val OBSTACLE_COVER_M=0.25
         val FAULTS=mapOf("obstacle" to "发现未知障碍","localization" to "定位无效或过期","sensor" to "测距无效或过期",
@@ -101,7 +116,7 @@ class NavigationLoop(initialMap:MapData,val config:NavConfig,val link:Esp32Link,
 
     // ---------- inputs ----------
     fun onSerialBytes(bytes:ByteArray,nowMs:Long) {
-        for(s in link.feed(bytes,nowMs)) estimator.odometry?.feed(s.encoders,nowMs)
+        for(s in link.feed(bytes,nowMs)) estimator.odometry?.feed(s.encoders,nowMs,if(s.imuValid) s.yawRateMradps/1000.0 else null)
     }
     fun onSerialDisconnected() { link.disconnect(); estimator.odometry?.reset() }
     /** Detections from one camera frame (all share a capture time). */
@@ -297,8 +312,16 @@ class NavigationLoop(initialMap:MapData,val config:NavConfig,val link:Esp32Link,
         }
     }
 
+    /** Null when the attitude allows running; otherwise the lock message. */
+    private fun tiltProblem(s:StatusFrame):String? = when {
+        config.tilt.imuRequired && !s.imuValid -> "姿态传感器无效或过期"
+        s.imuValid && s.tiltRad>=config.tilt.lockRad -> "车体倾斜 %.1f°（俯仰 %.1f°，横滚 %.1f°），已锁停".format(
+            s.tiltRad*180/Math.PI,s.pitchMrad*0.18/Math.PI,s.rollMrad*0.18/Math.PI)
+        else -> null
+    }
     private fun stepStart(nowMs:Long,status:StatusFrame?) {
         if(status==null) return
+        tiltProblem(status)?.let { lock("启动失败：$it"); return }
         if(nowMs-startedAt>config.startTimeoutMs) { lock(startFailure(status)); return }
         command=MotionCommand.STOP
         link.sendVelocity(command) // the MCU requires fresh all-zero commands before arming and starting
@@ -318,9 +341,13 @@ class NavigationLoop(initialMap:MapData,val config:NavConfig,val link:Esp32Link,
     private fun stepRunning(nowMs:Long,dt:Double,status:StatusFrame?,pose:Pose2?) {
         if(status==null || !status.running) { lock("下位机已锁定：${mcuReason(status)}"); return }
         if(pose==null) { faults.add("localization"); lock("定位失效：${localizationReason()}"); return }
+        tiltProblem(status)?.let { lock(it); return }
         val ranges=status.rangesMm.mapIndexed { i,mm -> RangeReading(i,mm/1000.0,status.rangeValid(i),nowMs-link.lastStatusMs) }
         val lidar=lastLidar
-        val clearance=policy.evaluate(command.linearMps,command.angularRadps,ranges,lidar,nowMs,command.lateralMps)
+        val clearance=policy.evaluate(command.linearMps,command.angularRadps,ranges,lidar,nowMs,command.lateralMps).let {
+            // On a slope: creep, so a top-heavy body does not rock.
+            if(status.tiltRad>=config.tilt.slowRad) it.copy(speedCapMps=minOf(it.speedCapMps,config.tilt.slowSpeedMps)) else it
+        }
         lastClearance=clearance.minClearanceM
         if(clearance.stop) {
             blocking=lidar?.bodyPoints?.filter { config.robot.bodyDistance(it)<=config.thresholds.stopM }?.map { pose.transform(it) } ?: emptyList()
@@ -418,7 +445,7 @@ class NavigationLoop(initialMap:MapData,val config:NavConfig,val link:Esp32Link,
         !s.flag(StatusFrame.FLAG_HAL_READY) -> "启动失败：下位机硬件未就绪"
         else -> "启动失败：下位机未进入运行（状态 ${s.state}，故障位 ${s.faults}）"
     }
-    private fun mcuReason(s:StatusFrame?):String = if(s==null) "无状态" else if(s.faults!=0) "故障位 0x%04x".format(s.faults) else "状态 ${s.state}"
+    private fun mcuReason(s:StatusFrame?):String = if(s==null) "无状态" else if(s.faults!=0) mcuFaultText(s.faults) else "状态 ${s.state}"
 
     private fun lock(message:String) {
         cancelPlan()

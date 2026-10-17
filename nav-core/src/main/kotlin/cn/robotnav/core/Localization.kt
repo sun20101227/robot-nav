@@ -90,15 +90,23 @@ class Odometry(private val ticksPerMetre:Double,private val kinematics:MecanumKi
     /** Changes whenever the odometry frame restarts; poses from different epochs must never be combined. */
     var epoch=0; private set
     fun reset() { last=null; pose=Pose2(0.0,0.0,0.0); history.clear(); epoch++ }
-    fun feed(encoders:LongArray,ms:Long) {
+    private var lastMs=0L; private var lastYawRate:Double?=null
+    /**
+     * yawRateRadps: gyro yaw rate (CCW +) when the IMU is valid. Rotation then comes from the gyro (trapezoid
+     * over the report interval) instead of the wheels, whose rollers slip most when turning.
+     */
+    fun feed(encoders:LongArray,ms:Long,yawRateRadps:Double?=null) {
         require(encoders.size==WireProtocol.WHEEL_COUNT)
-        val prev=last
+        val prev=last; val prevRate=lastYawRate; val prevMs=lastMs
+        lastYawRate=yawRateRadps?.takeIf { it.isFinite() }; lastMs=ms
         if(prev!=null) {
             // Differences are taken modulo 2^32 so a counter wrap is an ordinary small step.
             val d=DoubleArray(encoders.size) { (encoders[it]-prev[it]).toInt()/ticksPerMetre }
             // A counter jump larger than 0.2 m between reports is treated as a reset.
             if(d.any { abs(it)>0.2 }) { reset(); last=encoders.copyOf(); history.addLast(Sample(ms,pose)); return }
-            pose=integrateTwist(pose,kinematics.twist(d),1.0)
+            val wheel=kinematics.twist(d)
+            val gyro=if(prevRate!=null && lastYawRate!=null && ms>prevMs && ms-prevMs<=200) (prevRate+lastYawRate!!)/2*(ms-prevMs)/1000.0 else null
+            pose=integrateTwist(pose,if(gyro==null) wheel else wheel.copy(angularRadps=gyro),1.0)
         }
         last=encoders.copyOf()
         if(history.isNotEmpty() && ms<history.last().ms) { reset(); return }
