@@ -123,14 +123,50 @@ class Odometry(private val ticksPerMetre:Double,private val kinematics:MecanumKi
  * Camera fixes anchor the estimate; encoder odometry bridges the gap between frames, but only for a
  * short time and distance. Beyond either bound the pose is invalid and the vehicle must stop.
  */
+/**
+ * Compares wheel odometry with absolute fixes (tags or RTK) over a short window. Wheels turning while the body
+ * stays put means the car is stuck or spinning on loose ground (grass, sand); that is a stop condition. The
+ * body/wheel travel ratio below 1 is wheel slip, reported for tuning (not a stop by itself).
+ * Net displacements are compared (not path sums), so fix noise does not accumulate and turning on the spot
+ * never looks like slip.
+ */
+class SlipMonitor(val stuckWheelM:Double=0.15,val stuckBodyM:Double=0.03,val ratioMinWheelM:Double=0.3,val windowMs:Long=4000) {
+    private data class Sample(val ms:Long,val absolute:Vec2,val odom:Vec2)
+    private val samples=ArrayDeque<Sample>()
+    private var epoch=Int.MIN_VALUE
+    var stuck=false; private set
+    /** Body travel / wheel travel over the window (1 = no slip); null until the wheels have moved enough. */
+    var ratio:Double?=null; private set
+    fun reset() { samples.clear(); stuck=false; ratio=null }
+    fun add(ms:Long,absolute:Pose2,odom:Pose2?,odomEpoch:Int) {
+        if(odom==null) return
+        if(odomEpoch!=epoch) { reset(); epoch=odomEpoch }
+        samples.addLast(Sample(ms,absolute.position,odom.position))
+        while(samples.size>2 && ms-samples.first().ms>windowMs) samples.removeFirst()
+        val a=samples.first(); val b=samples.last()
+        // Stuck: walking back from the newest fix, the longest stretch where the body stayed put; did the
+        // wheels turn far within it? (Earlier normal driving in the window must not hide a fresh stall.)
+        var stillWheel=0.0
+        for(i in samples.indices.reversed()) {
+            if(samples[i].absolute.distance(b.absolute)>stuckBodyM) break
+            stillWheel=max(stillWheel,samples[i].odom.distance(b.odom))
+        }
+        stuck=stillWheel>=stuckWheelM
+        val wheel=a.odom.distance(b.odom)
+        ratio=if(wheel>=ratioMinWheelM) a.absolute.distance(b.absolute)/wheel else null
+    }
+}
+
 class PoseEstimator(val gate:LocalizationGate,val odometry:Odometry?,
     private val maxBridgeMs:Long=300,private val maxBridgeM:Double=0.05) {
     private var anchor:Pose2?=null; private var anchorMs=0L; private var anchorOdom:Pose2?=null; private var anchorEpoch=-1
     var rejection:String?="尚无定位"; private set
+    val slip=SlipMonitor()
     fun reset() { anchor=null; anchorOdom=null; rejection="尚无定位" }
     fun accept(obs:PoseObservation,nowMs:Long):Boolean {
         if(!gate.accept(obs,nowMs)) { rejection=gate.rejection; anchor=null; return false }
         anchor=obs.pose; anchorMs=obs.capturedMs; anchorOdom=odometry?.at(obs.capturedMs); anchorEpoch=odometry?.epoch ?: -1; rejection=null
+        slip.add(obs.capturedMs,obs.pose,anchorOdom,anchorEpoch)
         return true
     }
     fun current(nowMs:Long):Pose2? {

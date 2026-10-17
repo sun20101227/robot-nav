@@ -367,6 +367,7 @@ class NavAuthority(val runtime:NavRuntime,private val credentials:Credentials,pr
             add("nav",JsonObject().apply {
                 addProperty("state",s.state.name); addProperty("reason",s.reason); addProperty("manual",s.manual)
                 addProperty("follow",s.follow); add("followTarget",s.followTarget?.let { pt(it) } ?: JsonNull.INSTANCE)
+                if(s.slipRatio!=null) addProperty("slipRatio",s.slipRatio) else add("slipRatio",JsonNull.INSTANCE)
                 add("pose",s.pose?.let { pose(it) } ?: JsonNull.INSTANCE)
                 add("target",s.target?.let { pt(it) } ?: JsonNull.INSTANCE)
                 if(s.targetYaw!=null) addProperty("targetYaw",s.targetYaw) else add("targetYaw",JsonNull.INSTANCE)

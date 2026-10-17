@@ -98,13 +98,16 @@ class RobotPlant(var pose:Pose2,val kinematics:MecanumKinematics=MecanumKinemati
     var linear=0.0; private set
     var angular=0.0; private set
     var lateral=0.0; private set
+    /** 1 = full grip; lower values move the body less than the wheels turn (0 = stuck, wheels spinning). */
+    var traction=1.0
     private val wheelM=DoubleArray(WireProtocol.WHEEL_COUNT)
     val history=ArrayDeque<Pair<Long,Pose2>>()
     fun step(cmd:MotionCommand,dtS:Double,nowMs:Long) {
         val a=min(1.0,dtS/lagS)
         linear+=a*(cmd.linearMps-linear); angular+=a*(cmd.angularRadps-angular); lateral+=a*(cmd.lateralMps-lateral)
         val twist=MotionCommand(linear,angular,lateral)
-        pose=integrateTwist(pose,MotionCommand(linear,angular,lateral*lateralSlip),dtS)
+        val k=traction.coerceIn(0.0,1.0)
+        pose=integrateTwist(pose,MotionCommand(linear*k,angular*k,lateral*lateralSlip*k),dtS)
         kinematics.wheelSpeeds(twist).forEachIndexed { i,v -> wheelM[i]+=v*dtS }
         history.addLast(nowMs to pose); while(history.size>200) history.removeFirst()
     }

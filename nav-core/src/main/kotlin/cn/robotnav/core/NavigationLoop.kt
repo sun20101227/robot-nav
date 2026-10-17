@@ -39,7 +39,9 @@ class PlanJob internal constructor(private val planner:PathPlanner,val pose:Pose
 data class NavSnapshot(val state:NavState,val reason:String,val pose:Pose2?,val target:Vec2?,val targetYaw:Double?,
     val path:List<Pose2>,val command:MotionCommand,val faults:List<String>,val mapRevision:Int,
     val minClearanceM:Double?,val statusFresh:Boolean,val mcuState:Int?,val mcuFlags:Int?,
-    val blockingPoints:List<Vec2>,val localization:String?,val manual:Boolean,val follow:Boolean=false,val followTarget:Vec2?=null)
+    val blockingPoints:List<Vec2>,val localization:String?,val manual:Boolean,val follow:Boolean=false,val followTarget:Vec2?=null,
+    /** Body/wheel travel ratio from SlipMonitor (1 = no slip), null until enough travel. */
+    val slipRatio:Double?=null)
 
 /**
  * The single authoritative navigation runtime (tablet and PC simulator share it).
@@ -333,7 +335,7 @@ class NavigationLoop(initialMap:MapData,val config:NavConfig,val link:Esp32Link,
                 val inputs=safetyInputs(status,true)
                 gate.clearFault(nowMs,inputs); gate.arm(nowMs,inputs)
                 if(!gate.physicalStart(nowMs,inputs)) { lock("平板安全门控拒绝启动：${gate.reason}"); return }
-                tracker.reset(); state=NavState.RUNNING; reason="运行中"
+                tracker.reset(); estimator.slip.reset(); state=NavState.RUNNING; reason="运行中"
             }
         }
     }
@@ -342,6 +344,7 @@ class NavigationLoop(initialMap:MapData,val config:NavConfig,val link:Esp32Link,
         if(status==null || !status.running) { lock("下位机已锁定：${mcuReason(status)}"); return }
         if(pose==null) { faults.add("localization"); lock("定位失效：${localizationReason()}"); return }
         tiltProblem(status)?.let { lock(it); return }
+        if(estimator.slip.stuck) { lock("车轮空转：轮子在转但车体几乎没动（可能陷在草地/沙地或被卡住）"); return }
         val ranges=status.rangesMm.mapIndexed { i,mm -> RangeReading(i,mm/1000.0,status.rangeValid(i),nowMs-link.lastStatusMs) }
         val lidar=lastLidar
         val clearance=policy.evaluate(command.linearMps,command.angularRadps,ranges,lidar,nowMs,command.lateralMps).let {
@@ -461,6 +464,6 @@ class NavigationLoop(initialMap:MapData,val config:NavConfig,val link:Esp32Link,
         return NavSnapshot(state,reason,estimator.current(nowMs),target,targetYaw,
             path.filterIndexed { i,_ -> i%4==0 || i==path.lastIndex }.map { it.pose },command,faults.toList(),mapRevision,
             lastClearance,link.statusFresh(nowMs),s?.state,s?.flags,blocking,if(estimator.current(nowMs)==null) localizationReason() else null,manual,follow,
-            followTarget?.takeIf { nowMs-it.capturedMs<=config.follow.giveUpMs }?.world)
+            followTarget?.takeIf { nowMs-it.capturedMs<=config.follow.giveUpMs }?.world,estimator.slip.ratio)
     }
 }

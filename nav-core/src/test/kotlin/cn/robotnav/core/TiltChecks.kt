@@ -24,6 +24,32 @@ internal fun Checks.tiltChecks() {
         val gap=Odometry(1000.0,k); gap.feed(same(0),0,0.5); gap.feed(longArrayOf(-20,20,-20,20),500,0.5)
         near(gap.latest!!.yaw,(20+20+20+20)/1000.0/(4*0.4),"wheel yaw after gap")
     }
+    test("SlipMonitor / stuck, slipping and turning on the spot") {
+        val m=SlipMonitor()
+        for(i in 0..20) m.add(100L*i,Pose2(0.0,0.0,0.0),Pose2(0.01*i,0.0,0.0),1)
+        check(m.stuck) { "wheels moved 0.2 m, body did not" }
+        m.reset()
+        for(i in 0..40) m.add(100L*i,Pose2(0.007*i,0.0,0.0),Pose2(0.01*i,0.0,0.0),1)
+        check(!m.stuck && abs(m.ratio!!-0.7)<1e-9) { "ratio ${m.ratio}" }
+        m.reset()
+        for(i in 0..40) m.add(100L*i,Pose2(0.0,0.0,0.05*i),Pose2(0.0,0.0,0.07*i),1)
+        check(!m.stuck && m.ratio==null) { "turning on the spot looked like slip" }
+        // A new odometry epoch restarts the window.
+        for(i in 0..20) m.add(100L*i,Pose2(0.0,0.0,0.0),Pose2(0.01*i,0.0,0.0),if(i<15) 1 else 2)
+        check(!m.stuck)
+    }
+    test("ClosedLoop / stuck in soft ground: wheels spin, car locks with a clear reason") {
+        val h=SimHarness(navMap(),Pose2(1.5,1.4,0.0)); h.run(600); check(h.nav.clearFaults())
+        h.nav.selectTarget(Vec2(8.5,1.4)); check(h.nav.plan(null,h.nowMs)); check(h.nav.start(h.nowMs))
+        check(h.run(5000) { h.nav.state==NavState.RUNNING }); h.run(3000)
+        h.plant.traction=0.6; h.run(6000)
+        check(h.nav.state==NavState.RUNNING) { "60% grip should not stop the car: ${h.nav.reason}" }
+        val r=h.nav.snapshot(h.nowMs).slipRatio
+        check(r!=null && r in 0.5..0.7) { "slip ratio $r" }
+        h.plant.traction=0.0; val t0=h.nowMs
+        check(h.run(5000) { h.nav.state==NavState.LOCKED }) { "never noticed being stuck" }
+        check(h.nav.reason.contains("空转") && h.nowMs-t0<=2500) { "${h.nowMs-t0} ms: ${h.nav.reason}" }
+    }
     fun ramp(slopeRad:Double):SimHarness {
         val h=SimHarness(simPlaygroundMap(),Pose2(5.0,5.0,0.0),NavConfig(gnss=simPlaygroundGnss()))
         // Ramp up toward +x between x=15 and x=20.
