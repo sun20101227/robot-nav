@@ -19,7 +19,7 @@ from sensor_msgs.msg import Imu, Range
 from std_msgs.msg import Bool
 
 SPAWN = (1.5, 4.0)
-R = 0.32  # envelope radius used by the bridge and firmware
+R = 0.35  # envelope radius used by the bridge and firmware
 
 
 class Probe(Node):

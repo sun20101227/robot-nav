@@ -44,7 +44,7 @@ class CmdVelUnstamp(Node):
     def __init__(self):
         super().__init__("cmd_vel_unstamp")
         self.timeout = float(self.declare_parameter("cmd_timeout_s", 0.3).value)
-        self.radius = float(self.declare_parameter("envelope_radius_m", 0.32).value)
+        self.radius = float(self.declare_parameter("envelope_radius_m", 0.35).value)
         self.limit = float(self.declare_parameter("max_envelope_mps", 0.10).value)
         self.pub = self.create_publisher(Twist, "cmd_vel_gz", 10)
         self.last = None

@@ -1,6 +1,6 @@
 """The real validation chassis on the Pi: ESP32 bridge + EKF + twist_mux + Nav2.
 
-ros2 launch yachiyo_bringup robot.launch.py [port:=/dev/ttyUSB0] [nav:=true]
+ros2 launch yachiyo_bringup robot.launch.py [port:=/dev/esp32] [nav:=true]
 Motors stay disabled in the firmware build until the bench tests pass; this launch only talks to the ESP32.
 """
 import os
@@ -21,13 +21,14 @@ def generate_launch_description():
     robot_description = ParameterValue(
         Command(["xacro ", os.path.join(description, "urdf", "yachiyo.urdf.xacro"), " sim:=false lidar:=false"]), value_type=str)
     return LaunchDescription([
-        DeclareLaunchArgument("port", default_value="/dev/ttyUSB0"),
+        # udev alias created at deployment (N6); the ESP32-S3's native USB shows up as /dev/ttyACM*.
+        DeclareLaunchArgument("port", default_value="/dev/esp32"),
         DeclareLaunchArgument("nav", default_value="true"),
         Node(package="robot_state_publisher", executable="robot_state_publisher", output="screen",
              parameters=[{"robot_description": robot_description}]),
         Node(package="yachiyo_base", executable="esp32_bridge", output="screen",
              parameters=[{"port": LaunchConfiguration("port"), "installed_ranges": ["FL", "FR", "RF", "BR", "BL", "LF"],
-                          "envelope_radius_m": 0.32, "track_m": 0.45}]),
+                          "envelope_radius_m": 0.35, "track_m": 0.45}]),
         Node(package="robot_localization", executable="ekf_node", name="ekf_filter_node", output="screen",
              parameters=[os.path.join(bringup, "config", "ekf.yaml")]),
         Node(package="tf2_ros", executable="static_transform_publisher", name="map_to_odom",

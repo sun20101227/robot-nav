@@ -31,10 +31,11 @@
 #ifndef ROBOT_INSTALLED_RANGES
 #define ROBOT_INSTALLED_RANGES 0xB7
 #endif
-// Sweep radius about the body centre (validation chassis 0.50 x 0.40 m: about 320 mm). Placeholder until
+// Sweep radius about the body centre (chassis 0.50 x 0.40 m, wheels outside: footprint 0.52 x 0.46 m, half
+// diagonal about 347 mm -> 350). Design value until
 // measured; must equal the Pi's (esp32_bridge envelope_radius_m).
 #ifndef ROBOT_ENVELOPE_RADIUS_MM
-#define ROBOT_ENVELOPE_RADIUS_MM 320
+#define ROBOT_ENVELOPE_RADIUS_MM 350
 #endif
 // Mecanum lever lx + ly (half wheelbase + half track) and per-wheel speed cap. Placeholders until measured.
 #ifndef ROBOT_MECANUM_LEVER_MM

@@ -35,7 +35,7 @@ class Esp32Bridge(Node):
         super().__init__("esp32_bridge")
         self.port = self.declare_parameter("port", "/dev/ttyUSB0").value
         self.baud = int(self.declare_parameter("baud", 115200).value)
-        self.envelope_radius = float(self.declare_parameter("envelope_radius_m", 0.46).value)
+        self.envelope_radius = float(self.declare_parameter("envelope_radius_m", 0.35).value)
         self.max_envelope = float(self.declare_parameter("max_envelope_mps", 0.10).value)
         self.cmd_timeout = float(self.declare_parameter("cmd_timeout_s", 0.3).value)
         rate = float(self.declare_parameter("rate_hz", 20.0).value)
