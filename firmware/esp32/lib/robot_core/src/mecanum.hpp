@@ -18,6 +18,11 @@ struct WheelTargets {
 WheelTargets mecanumInverse(int16_t vx_mm_s, int16_t vy_mm_s, int16_t angular_mrad_s,
                             uint16_t lever_mm, uint16_t max_wheel_mm_s);
 
+// Skid-steer (four ordinary wheels, two per side): FL = RL = vx - w*B/2, FR = RR = vx + w*B/2, with B the
+// effective track (calibrated; larger than the geometric track because the tyres scrub when turning).
+// Same uniform scaling as above when a wheel would exceed max_wheel_mm_s.
+WheelTargets skidInverse(int16_t vx_mm_s, int16_t angular_mrad_s, uint16_t track_mm, uint16_t max_wheel_mm_s);
+
 // Per-wheel PI with feed-forward and conditional-integration anti-windup. Output is a signed
 // duty in permille. An out-of-range dt (<=0 or >100 ms, e.g. a stalled loop) resets and outputs 0.
 class WheelPi {

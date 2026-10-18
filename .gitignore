@@ -24,3 +24,8 @@ __pycache__/
 # Credentials of any local run: never commit (access.json, *.token)
 **/access.json
 **/*.token
+
+# ROS 2 workspace build outputs
+ros2/build/
+ros2/install/
+ros2/log/

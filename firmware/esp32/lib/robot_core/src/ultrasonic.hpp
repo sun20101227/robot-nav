@@ -22,7 +22,8 @@ public:
 // run round robin with no pulseIn/delay/spin. All eight sensors are conservatively considered
 // relevant. 25 ms timeout + 5 ms quiet gap => 4 groups x 30 ms = 120 ms worst-case round at
 // sufficiently frequent poll(), below the 200 ms freshness limit. HAL cancel() must be safe to call
-// for a sensor whose begin() failed.
+// for a sensor whose begin() failed. Channels not fitted (SafetyConfig::installed_ranges) are skipped;
+// groups with no fitted channel are skipped entirely, so fewer sensors give a faster round.
 static const std::size_t kSensorGroups = kSensorCount / 2;
 class UltrasonicScheduler {
 public:

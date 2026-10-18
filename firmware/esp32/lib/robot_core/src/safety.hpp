@@ -69,6 +69,20 @@ struct ImuReading {
 };
 static const uint32_t kImuFreshnessMs = 200;
 
+// Build-time configuration of the safety core (see src/main.cpp for the values used on the robot).
+struct SafetyConfig {
+    bool local_reset_enabled;   // a local physical button may clear the latch
+    uint16_t envelope_radius_mm; // sweep radius for the outline-speed rule; 0 forbids any rotation
+    bool remote_start_enabled;  // host CLEAR/START honoured with remote-start key + wireless e-stop receiver
+    bool remote_clear_enabled;  // host CLEAR honoured without the key (e-stop released, all clear, fresh zero);
+                                // START then still needs the local physical start button
+    uint16_t tilt_limit_mrad;   // 0 = no IMU fitted
+    bool holonomic;             // false (skid-steer / differential): any lateral velocity is a motion-limit fault
+    uint8_t installed_ranges;   // bit i = ultrasonic i fitted; only fitted channels are required and checked
+    SafetyConfig() : local_reset_enabled(false), envelope_radius_mm(0), remote_start_enabled(false),
+                     remote_clear_enabled(false), tilt_limit_mrad(0), holonomic(true), installed_ranges(0xff) {}
+};
+
 // No pins, dynamic allocation, Arduino dependencies, or autonomous recovery.
 // Local event methods MUST NOT be wired to network/serial commands.
 class SafetyCore {
@@ -80,6 +94,8 @@ public:
     // and roll within the limit, or the core latches FaultTilt (a top-heavy screen tips over easily).
     explicit SafetyCore(bool local_reset_enabled = false, uint16_t envelope_radius_mm = 0,
                         bool remote_start_enabled = false, uint16_t tilt_limit_mrad = 0);
+    explicit SafetyCore(const SafetyConfig& config);
+    bool installed(std::size_t index) const { return index < kSensorCount && (installed_ranges_ >> index) & 1u; }
     // Trusted out-of-band simulation hook only. Real session establishment is
     // NOT implemented. The caller must supply a nonzero, fresh boot/connection ID.
     bool establishSession(uint32_t session);
@@ -118,6 +134,9 @@ private:
     bool local_reset_enabled_;
     uint16_t envelope_radius_mm_;
     bool remote_start_enabled_;
+    bool remote_clear_enabled_;
+    bool holonomic_;
+    uint8_t installed_ranges_;
     uint16_t tilt_limit_mrad_;
     ImuReading imu_;
     bool latched_;

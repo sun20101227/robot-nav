@@ -32,7 +32,7 @@ PKGS=(ros-jazzy-ros-base ros-dev-tools python3-colcon-common-extensions
       ros-jazzy-navigation2 ros-jazzy-nav2-bringup
       ros-jazzy-ros2-control ros-jazzy-ros2-controllers ros-jazzy-robot-state-publisher ros-jazzy-xacro
       ros-jazzy-robot-localization ros-jazzy-imu-tools ros-jazzy-twist-mux ros-jazzy-teleop-twist-keyboard
-      ros-jazzy-rosbridge-server ros-jazzy-tf2-tools)
+      ros-jazzy-rosbridge-server ros-jazzy-tf2-tools python3-serial python3-pytest)
 if [ "$SIM" = 1 ]; then
   PKGS+=(ros-jazzy-ros-gz ros-jazzy-gz-ros2-control ros-jazzy-rviz2)
 fi

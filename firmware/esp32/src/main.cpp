@@ -11,15 +11,30 @@
 #ifndef ROBOT_ENABLE_LOCAL_RESET
 #define ROBOT_ENABLE_LOCAL_RESET 0
 #endif
-// Protocol v2 (docs/protocol-v2.md): host CLEAR/START requests are honoured only with the remote-start key on and the
-// wireless e-stop receiver online and released. Without a commissioned HAL those inputs read false.
+// Validation chassis (plan v7): no remote-start key or wireless e-stop is fitted, so the host may only CLEAR (with the
+// e-stop released, everything clear and a fresh zero command); START needs the physical button on the robot.
 #ifndef ROBOT_ENABLE_REMOTE_START
-#define ROBOT_ENABLE_REMOTE_START 1
+#define ROBOT_ENABLE_REMOTE_START 0
 #endif
-// Sweep radius about the body centre, INCLUDING the big-screen overhang. 689 mm is a conservative
-// placeholder (larger radius = slower rotation) until the chassis is measured; must equal the Pi's.
+#ifndef ROBOT_ENABLE_REMOTE_CLEAR
+#define ROBOT_ENABLE_REMOTE_CLEAR 1
+#endif
+// Drive: 1 = four-wheel skid-steer (validation chassis, no lateral motion), 0 = four mecanum wheels.
+#ifndef ROBOT_DRIVE_SKID
+#define ROBOT_DRIVE_SKID 1
+#endif
+// Effective track for skid-steer (calibrate by spinning on the spot against the IMU); placeholder.
+#ifndef ROBOT_TRACK_MM
+#define ROBOT_TRACK_MM 450
+#endif
+// Fitted ultrasonics, bit i = protocol channel i (FL FR RF RR BR BL LB LF). 0xB7 = FL FR RF BR BL LF.
+#ifndef ROBOT_INSTALLED_RANGES
+#define ROBOT_INSTALLED_RANGES 0xB7
+#endif
+// Sweep radius about the body centre (validation chassis 0.50 x 0.40 m: about 320 mm). Placeholder until
+// measured; must equal the Pi's (esp32_bridge envelope_radius_m).
 #ifndef ROBOT_ENVELOPE_RADIUS_MM
-#define ROBOT_ENVELOPE_RADIUS_MM 689
+#define ROBOT_ENVELOPE_RADIUS_MM 320
 #endif
 // Mecanum lever lx + ly (half wheelbase + half track) and per-wheel speed cap. Placeholders until measured.
 #ifndef ROBOT_MECANUM_LEVER_MM
@@ -44,7 +59,17 @@ namespace {
 // Intentionally no pin map, pinMode, digitalWrite, PWM, motor driver or fake
 // healthy safety inputs. The independent physical E-stop must remove motor
 // power/driver enable electrically; this software cannot replace that circuit.
-robot::SafetyCore safety(false, ROBOT_ENVELOPE_RADIUS_MM, ROBOT_ENABLE_REMOTE_START != 0, ROBOT_TILT_LIMIT_MRAD);
+robot::SafetyConfig makeConfig() {
+    robot::SafetyConfig c;
+    c.envelope_radius_mm = ROBOT_ENVELOPE_RADIUS_MM;
+    c.remote_start_enabled = ROBOT_ENABLE_REMOTE_START != 0;
+    c.remote_clear_enabled = ROBOT_ENABLE_REMOTE_CLEAR != 0;
+    c.tilt_limit_mrad = ROBOT_TILT_LIMIT_MRAD;
+    c.holonomic = ROBOT_DRIVE_SKID == 0;
+    c.installed_ranges = ROBOT_INSTALLED_RANGES;
+    return c;
+}
+robot::SafetyCore safety(makeConfig());
 robot::StreamParser parser;
 robot::DisabledUltrasonicHal ultrasonic_hal;
 robot::UltrasonicScheduler ultrasonics(ultrasonic_hal, safety);
@@ -56,9 +81,14 @@ const uint32_t kStatusPeriodMs = 50;
 void disabledMotorSink(const robot::MotionOutput& output) {
     // Wheel targets are computed so the kinematics path is exercised, but there are no hardware side
     // effects, even if a future coding mistake supplies enable. The PI loop needs the encoder HAL.
-    const robot::WheelTargets wheels = robot::mecanumInverse(
-        output.enabled ? output.vx_mm_s : 0, output.enabled ? output.vy_mm_s : 0,
-        output.enabled ? output.angular_mrad_s : 0, ROBOT_MECANUM_LEVER_MM, ROBOT_MAX_WHEEL_MM_S);
+    const int16_t vx = output.enabled ? output.vx_mm_s : 0, vy = output.enabled ? output.vy_mm_s : 0;
+    const int16_t w = output.enabled ? output.angular_mrad_s : 0;
+#if ROBOT_DRIVE_SKID
+    (void)vy;  // the safety core already refused any lateral command
+    const robot::WheelTargets wheels = robot::skidInverse(vx, w, ROBOT_TRACK_MM, ROBOT_MAX_WHEEL_MM_S);
+#else
+    const robot::WheelTargets wheels = robot::mecanumInverse(vx, vy, w, ROBOT_MECANUM_LEVER_MM, ROBOT_MAX_WHEEL_MM_S);
+#endif
     (void)wheels;
 }
 

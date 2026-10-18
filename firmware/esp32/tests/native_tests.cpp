@@ -983,6 +983,94 @@ void testTiltLatches() {
     assert(none.receive(holo(1, 0, 0, 0), 0) && none.localClearFault(0));
 }
 
+// ---------- four-wheel skid-steer validation chassis ----------
+SafetyConfig skidConfig() {
+    SafetyConfig c;
+    c.envelope_radius_mm = 320; c.remote_clear_enabled = true; c.holonomic = false;
+    c.installed_ranges = 0xB7;  // FL FR RF BR BL LF (no RR, no LB)
+    return c;
+}
+void skidReady(SafetyCore& c, uint32_t now) {
+    for (std::size_t i = 0; i < kSensorCount; ++i) {
+        if (!c.installed(i)) continue;
+        ClearanceReading r; r.valid = true; r.clearance_mm = 1200; r.measured_at_ms = now;
+        c.updateClearance(i, r, now);
+    }
+    SafetyInputs inputs; inputs.hal_ready = true; inputs.physical_stop_released = true; inputs.motor_fault_clear = true;
+    c.setInputs(inputs, now);
+    assert(c.establishSession(kSession));
+}
+void testSkidInverse() {
+    ++tests;
+    WheelTargets t = skidInverse(80, 0, 450, 300);
+    for (std::size_t i = 0; i < kWheelCount; ++i) assert(t.mm_s[i] == 80);
+    t = skidInverse(0, 200, 450, 300);  // CCW on the spot: left back, right forward, 0.2*0.225 = 45 mm/s
+    assert(t.mm_s[0] == -45 && t.mm_s[2] == -45 && t.mm_s[1] == 45 && t.mm_s[3] == 45 && !t.scaled);
+    t = skidInverse(150, 300, 1000, 200);  // left 0, right 300 -> scaled to 200
+    assert(t.scaled && t.mm_s[1] == 200 && t.mm_s[3] == 200 && t.mm_s[0] == 0);
+    t = skidInverse(-150, -300, 1000, 200);
+    assert(t.mm_s[1] == -200 && t.mm_s[0] == 0);
+}
+void testSkidRejectsLateral() {
+    ++tests;
+    SafetyCore c(skidConfig()); skidReady(c, 0);
+    assert(c.receive(holo(1, 0, 0, 0), 0) && c.receive(holo(2, 80, 0, 100), 0));
+    assert(!c.receive(holo(3, 0, 10, 0), 0));
+    assert(c.latched() && (c.faults() & FaultMotionLimit) && c.lastSequence() == 2);
+    SafetyCore holo_ok(true, 320); ready(holo_ok, 0);
+    assert(holo_ok.receive(holo(1, 0, 10, 0), 0));  // the mecanum default still accepts lateral motion
+}
+void testInstalledRangesOnly() {
+    ++tests;
+    SafetyCore c(skidConfig()); skidReady(c, 0);
+    assert(c.receive(holo(1, 0, 0, 0), 0));
+    assert(c.receive(command(MessageType::ClearRequest, 2), 0) && !c.latched());  // RR and LB never reported: fine
+    StatusReport r = c.statusReport(10);
+    assert(r.valid_mask == 0xB7 && r.clearance_mm[3] == 0 && r.clearance_mm[6] == 0);
+    // A missing fitted channel still stops; a reading on an unfitted channel is a wiring fault.
+    SafetyCore stale(skidConfig()); skidReady(stale, 0);
+    assert(stale.receive(holo(1, 0, 0, 0), 0) && stale.receive(command(MessageType::ClearRequest, 2), 0));
+    stale.tick(200); assert(stale.latched() && (stale.faults() & FaultSensor));
+    SafetyCore wrong(skidConfig()); skidReady(wrong, 0);
+    assert(wrong.receive(holo(1, 0, 0, 0), 0) && wrong.receive(command(MessageType::ClearRequest, 2), 0));
+    ClearanceReading rr; rr.valid = true; rr.clearance_mm = 1500; rr.measured_at_ms = 5;
+    wrong.updateClearance(3, rr, 5); assert(wrong.latched() && (wrong.faults() & FaultSensor));
+    // Slow zone and stop only look at fitted channels.
+    SafetyCore run(skidConfig()); skidReady(run, 0);
+    assert(run.receive(holo(1, 0, 0, 0), 0) && run.receive(command(MessageType::ClearRequest, 2), 0));
+    assert(run.receive(command(MessageType::ArmRequest, 3), 0) && run.physicalStart(0));
+    assert(run.receive(holo(4, 100, 0, 0), 10) && run.output(10).vx_mm_s == 100);
+    ClearanceReading near; near.valid = true; near.clearance_mm = 700; near.measured_at_ms = 20;
+    run.updateClearance(0, near, 20); assert(run.output(20).vx_mm_s == 80);
+}
+void testRemoteClearPhysicalStart() {
+    ++tests;
+    SafetyCore c(skidConfig()); skidReady(c, 0);
+    assert(c.receive(holo(1, 30, 0, 0), 0) && c.receive(command(MessageType::ClearRequest, 2), 0) && c.latched());  // not zero
+    assert(c.receive(holo(3, 0, 0, 0), 10) && c.receive(command(MessageType::ClearRequest, 4), 10) && !c.latched());
+    assert(c.receive(command(MessageType::ArmRequest, 5), 10));
+    assert(c.receive(command(MessageType::StartRequest, 6), 10) && !c.armed());  // the host can never start
+    stationary(c, 10);
+    assert(c.physicalStart(10) && c.armed());  // only the button on the robot
+    // E-stop pressed: remote clear refused.
+    SafetyCore e(skidConfig()); skidReady(e, 0);
+    SafetyInputs pressed; pressed.hal_ready = true; pressed.motor_fault_clear = true; pressed.physical_stop_released = false;
+    e.setInputs(pressed, 0);
+    assert(e.receive(holo(1, 0, 0, 0), 0) && e.receive(command(MessageType::ClearRequest, 2), 0) && e.latched());
+}
+void testSchedulerSkipsUnfitted() {
+    ++tests;
+    SafetyCore c(skidConfig()); skidReady(c, 0);
+    TestEchoHal hal; hal.result = EchoPoll::ValidClearance;
+    UltrasonicScheduler s(hal, c);
+    // Groups: 0 = {FL, BR}, 1 = {FR, BL}, 2 = {RF, LB}, 3 = {RR, LF}; LB and RR are not fitted.
+    unsigned fired = 0;
+    for (uint32_t t = 0; t <= 120; ++t) { const unsigned before = hal.begins; s.poll(t); fired += hal.begins - before; }
+    assert(fired == 6 + 2);  // one full round of six fitted sensors, then the next round starts at 120
+    assert(!(hal.busy & ((1u << 3) | (1u << 6))));
+    assert(c.statusReport(120).valid_mask == 0xB7);
+}
+
 int main() {
 #ifdef NDEBUG
 #error "Native safety tests require enabled assert(). Do not define NDEBUG."
@@ -1014,6 +1102,11 @@ int main() {
     testMecanumInverse();
     testWheelPi();
     testTiltLatches();
+    testSkidInverse();
+    testSkidRejectsLateral();
+    testInstalledRangesOnly();
+    testRemoteClearPhysicalStart();
+    testSchedulerSkipsUnfitted();
     std::printf("PASS: %u native assert test groups\n", tests);
     return 0;
 }

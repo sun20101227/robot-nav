@@ -20,6 +20,20 @@ WheelTargets mecanumInverse(int16_t vx, int16_t vy, int16_t angular_mrad_s, uint
     return out;
 }
 
+WheelTargets skidInverse(int16_t vx, int16_t angular_mrad_s, uint16_t track_mm, uint16_t max_wheel_mm_s) {
+    const int32_t half = static_cast<int32_t>(angular_mrad_s) * track_mm / 2000;
+    const int32_t left = vx - half, right = vx + half;
+    const int32_t peak = (left < 0 ? -left : left) > (right < 0 ? -right : right) ? (left < 0 ? -left : left)
+                                                                                  : (right < 0 ? -right : right);
+    WheelTargets out;
+    out.scaled = peak > max_wheel_mm_s;
+    const int32_t l = out.scaled ? left * max_wheel_mm_s / peak : left;
+    const int32_t r = out.scaled ? right * max_wheel_mm_s / peak : right;
+    out.mm_s[0] = static_cast<int16_t>(l); out.mm_s[2] = static_cast<int16_t>(l);
+    out.mm_s[1] = static_cast<int16_t>(r); out.mm_s[3] = static_cast<int16_t>(r);
+    return out;
+}
+
 WheelPi::WheelPi(float kp, float ki, float kff, int16_t output_limit_permille)
     : kp_(kp), ki_(ki), kff_(kff),
       limit_(output_limit_permille < 0 ? 0.0f : static_cast<float>(output_limit_permille)),

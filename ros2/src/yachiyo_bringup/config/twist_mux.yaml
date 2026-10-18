@@ -1,0 +1,19 @@
+# Velocity arbitration before the collision monitor: operator lock > phone teleop > Nav2.
+# A teleop stream older than 0.3 s no longer counts (release = stop).
+twist_mux:
+  ros__parameters:
+    use_stamped: true
+    topics:
+      navigation:
+        topic: cmd_vel_nav_smoothed
+        timeout: 0.5
+        priority: 10
+      teleop:
+        topic: cmd_vel_teleop
+        timeout: 0.3
+        priority: 50
+    locks:
+      operator_lock:
+        topic: operator_lock
+        timeout: 0.0
+        priority: 100

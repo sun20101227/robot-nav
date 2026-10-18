@@ -43,12 +43,18 @@ void UltrasonicScheduler::poll(uint32_t now_ms) {
     if (waiting_gap_ &&
         (elapsedMs(now_ms, finished_at_ms_) < kQuietGapMs ||
          elapsedMs(now_ms, started_at_ms_) < kEchoTimeoutMs + kQuietGapMs)) return;
+    // Skip groups with no fitted sensor (bounded: at most one full pass).
+    for (std::size_t tries = 0; tries < kSensorGroups && !safety_.installed(sensorOf(group_, 0)) &&
+                                !safety_.installed(sensorOf(group_, 1)); ++tries)
+        group_ = (group_ + 1) % kSensorGroups;
+    if (!safety_.installed(sensorOf(group_, 0)) && !safety_.installed(sensorOf(group_, 1))) return;
     waiting_gap_ = false;
     started_at_ms_ = now_ms;
     active_ = true;
     for (std::size_t member = 0; member < 2; ++member) {
-        done_[member] = false;
-        if (!hal_.begin(sensorOf(group_, member), now_ms)) complete(member, false, 0, now_ms);
+        // A channel that is not fitted is neither fired nor reported.
+        done_[member] = !safety_.installed(sensorOf(group_, member));
+        if (!done_[member] && !hal_.begin(sensorOf(group_, member), now_ms)) complete(member, false, 0, now_ms);
     }
     if (done_[0] && done_[1]) finishGroup(now_ms);
 }

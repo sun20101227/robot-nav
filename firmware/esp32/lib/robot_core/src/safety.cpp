@@ -1,10 +1,23 @@
 #include "safety.hpp"
 
 namespace robot {
+namespace {
+SafetyConfig positional(bool local_reset_enabled, uint16_t envelope_radius_mm, bool remote_start_enabled,
+                        uint16_t tilt_limit_mrad) {
+    SafetyConfig c;
+    c.local_reset_enabled = local_reset_enabled; c.envelope_radius_mm = envelope_radius_mm;
+    c.remote_start_enabled = remote_start_enabled; c.tilt_limit_mrad = tilt_limit_mrad;
+    return c;
+}
+}  // namespace
 SafetyCore::SafetyCore(bool local_reset_enabled, uint16_t envelope_radius_mm, bool remote_start_enabled,
                        uint16_t tilt_limit_mrad)
-    : local_reset_enabled_(local_reset_enabled), envelope_radius_mm_(envelope_radius_mm),
-      remote_start_enabled_(remote_start_enabled), tilt_limit_mrad_(tilt_limit_mrad), imu_(), latched_(true), armed_(false),
+    : SafetyCore(positional(local_reset_enabled, envelope_radius_mm, remote_start_enabled, tilt_limit_mrad)) {}
+SafetyCore::SafetyCore(const SafetyConfig& config)
+    : local_reset_enabled_(config.local_reset_enabled), envelope_radius_mm_(config.envelope_radius_mm),
+      remote_start_enabled_(config.remote_start_enabled), remote_clear_enabled_(config.remote_clear_enabled),
+      holonomic_(config.holonomic), installed_ranges_(config.installed_ranges),
+      tilt_limit_mrad_(config.tilt_limit_mrad), imu_(), latched_(true), armed_(false),
       arm_pending_(false), faults_(FaultBoot), session_(0), has_sequence_(false),
       last_sequence_(0), has_motion_(false), last_motion_ms_(0), vx_mm_s_(0), vy_mm_s_(0),
       angular_mrad_s_(0), inputs_(), readings_() {}
@@ -63,7 +76,8 @@ void SafetyCore::setInputs(const SafetyInputs& inputs, uint32_t now_ms) {
 }
 void SafetyCore::updateClearance(std::size_t index, const ClearanceReading& reading, uint32_t now_ms) {
     tick(now_ms);
-    if (index >= kSensorCount) {
+    // A reading for a channel that is not fitted means wiring or configuration is wrong: stop.
+    if (!installed(index)) {
         latch(FaultSensor);
         return;
     }
@@ -96,6 +110,7 @@ uint32_t SafetyCore::environmentFaults(uint32_t now_ms) const {
         if (!inputs_.estop_receiver_online) faults |= FaultEstopReceiver;
     }
     for (std::size_t i = 0; i < kSensorCount; ++i) {
+        if (!installed(i)) continue;
         const ClearanceReading& r = readings_[i];
         if (!r.valid || elapsedMs(now_ms, r.measured_at_ms) >= kRangeFreshnessMs)
             faults |= FaultSensor;
@@ -145,6 +160,10 @@ bool SafetyCore::receive(const Frame& frame, uint32_t now_ms) {
         latch(FaultMotionLimit);
         return false;
     }
+    if (frame.type == MessageType::Velocity && !holonomic_ && readI16LE(frame.payload + 2) != 0) {
+        latch(FaultMotionLimit);  // a skid-steer base cannot move sideways
+        return false;
+    }
     has_sequence_ = true;
     last_sequence_ = frame.sequence;
     switch (frame.type) {
@@ -155,8 +174,10 @@ bool SafetyCore::receive(const Frame& frame, uint32_t now_ms) {
         if (!latched_) arm_pending_ = true;
         return true;  // Request is never an enable; never refreshes watchdog.
     case MessageType::ClearRequest:
-        // Same preconditions as the local clear, plus the remote-start hardware conditions.
-        if (remote_start_enabled_ && latched_ && remoteConditions() &&
+        // Same preconditions as the local clear, plus either the remote-start hardware conditions or, with
+        // remote clear only, a released e-stop chain. Clearing never moves the robot: it stays disarmed.
+        if (latched_ && ((remote_start_enabled_ && remoteConditions()) ||
+                         (remote_clear_enabled_ && session_ != 0 && inputs_.physical_stop_released)) &&
             environmentFaults(now_ms) == 0 && freshZero(now_ms)) {
             latched_ = false;
             faults_ = 0;
@@ -221,6 +242,7 @@ StatusReport SafetyCore::statusReport(uint32_t now_ms) {
     }
     r.faults = static_cast<uint16_t>(faults_ & 0xffffu);
     for (std::size_t i = 0; i < kSensorCount; ++i) {
+        if (!installed(i)) continue;
         r.clearance_mm[i] = readings_[i].clearance_mm;
         if (readings_[i].valid && elapsedMs(now_ms, readings_[i].measured_at_ms) < kRangeFreshnessMs)
             r.valid_mask = static_cast<uint8_t>(r.valid_mask | (1u << i));
@@ -239,7 +261,7 @@ MotionOutput SafetyCore::output(uint32_t now_ms) {
     result.angular_mrad_s = angular_mrad_s_;
     uint32_t limit_mm_s = 100;
     for (std::size_t i = 0; i < kSensorCount; ++i) {
-        if (readings_[i].clearance_mm <= 800) limit_mm_s = 80;
+        if (installed(i) && readings_[i].clearance_mm <= 800) limit_mm_s = 80;
     }
     // Scale all three components by one factor (direction preserved). Truncation toward zero keeps
     // the result inside the limit: ceil(t) <= N  <=>  t <= N for the integer limit N.
