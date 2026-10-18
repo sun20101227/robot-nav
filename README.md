@@ -1,6 +1,6 @@
 # Robot Nav｜带屏离线导航验证车
 
-**当前依据（2026-10-18）：**[移动版八千代-整合规划-v8.pdf](docs/移动版八千代-整合规划-v8.pdf)（一本整合：决策记录、硬件与采购、底盘参数、超声/激光对比、ROS 2 Nav2 架构、协议与安全、ESP32-S3 引脚、进度与验证、下一步、验收；脚本 `tools/build_plan_v8.py`）。采购清单：[purchase-list-v5-四驱S3版.csv](docs/purchase-list-v5-四驱S3版.csv)（1113 + 预留 137 = 1250 元）。ROS 2 工作区：[ros2/README.md](ros2/README.md)。
+**当前依据（2026-10-18）：**[移动版八千代-整合规划-v8.pdf](docs/移动版八千代-整合规划-v8.pdf)（一本整合：决策记录、硬件与采购、底盘参数、超声/激光对比、ROS 2 Nav2 架构、协议与安全、ESP32-S3 引脚、进度与验证、下一步、验收；脚本 `tools/build_plan_v8.py`）。采购清单：[purchase-list-v6-雷达超声版.csv](docs/purchase-list-v6-雷达超声版.csv)（1429 + 预留 137 ≈ 1570 元；前置激光雷达 + 8 路超声）。ROS 2 工作区：[ros2/README.md](ros2/README.md)。
 
 **已被取代：**[v7 四驱 Nav2](docs/移动版八千代-软件实施规划-v7-四驱Nav2.pdf)、[下一步 N5–N9](docs/移动版八千代-下一步实施计划-N5-N9.pdf)、[v6 两驱 1000 元版](docs/移动版八千代-软件实施规划-v6-1000元验证版.pdf)。
 
