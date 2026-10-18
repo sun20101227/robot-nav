@@ -15,6 +15,7 @@ from geometry_msgs.msg import PoseStamped, Twist, TwistStamped
 from nav_msgs.msg import Odometry
 from nav2_msgs.action import NavigateToPose
 from nav2_msgs.msg import CollisionMonitorState
+from rosgraph_msgs.msg import Clock
 from sensor_msgs.msg import Imu, LaserScan, Range
 from std_msgs.msg import Bool
 
@@ -34,6 +35,9 @@ class Probe(Node):
                                ("range/BL", Range, qos_profile_sensor_data), ("range/LF", Range, qos_profile_sensor_data)):
             self.create_subscription(typ, name, lambda m, n=name: self.seen.__setitem__(n, m), qos)
         self.create_subscription(Odometry, "odometry/filtered", self._on_pose, 10)
+        # Simulated time: the real-time factor varies with host load, so distances are judged against sim time.
+        self.sim_t = None
+        self.create_subscription(Clock, "clock", lambda m: setattr(self, "sim_t", m.clock.sec + m.clock.nanosec * 1e-9), 10)
         self.nav_max_envelope = 0.0
         self.create_subscription(TwistStamped, "cmd_vel", self._on_nav_cmd, 10)
         # cmd_vel_gz is what is actually applied (after the bridge stand-in's timeout and envelope scaling).
@@ -41,6 +45,9 @@ class Probe(Node):
         self.create_subscription(CollisionMonitorState, "collision_monitor_state", lambda m: setattr(self, "cm_state", m), 10)
         self.teleop = self.create_publisher(TwistStamped, "cmd_vel_teleop", 10)
         self.lock = self.create_publisher(Bool, "operator_lock", 10)
+        # operator_lock is a heartbeat (twist_mux timeout 0.5 s); without operator_gateway this probe sends it.
+        self.lock_value = False   # None: send nothing (as if operator_gateway had crashed)
+        self.lock_sent = 0.0
         self.nav = ActionClient(self, NavigateToPose, "navigate_to_pose")
 
     def _on_pose(self, m):
@@ -57,6 +64,9 @@ class Probe(Node):
     def spin_for(self, s, every=None):
         end = time.monotonic() + s
         while time.monotonic() < end:
+            if self.lock_value is not None and time.monotonic() - self.lock_sent >= 0.1:
+                self.lock_sent = time.monotonic()
+                self.lock.publish(Bool(data=self.lock_value))
             if every:
                 every()
             rclpy.spin_once(self, timeout_sec=0.05)
@@ -90,26 +100,31 @@ def main():
     check("sensors publish (odom, imu, lidar, ranges, EKF)", all(k in n.seen for k in ("odom", "imu/data", "scan", "range/BL", "range/LF")) and n.pose is not None,
           f"seen={sorted(n.seen)} pose={n.pose}")
 
-    start = n.pose
+    start, t_start = n.pose, n.sim_t
     n.drive(0.08, 0.0, 3.0)
     moved = math.dist(start[:2], n.pose[:2])
-    check("phone teleop drives the base", moved > 0.15, f"moved {moved:.2f} m")
+    sim_dt = n.sim_t - t_start
+    check("phone teleop drives the base", sim_dt > 0.5 and moved > 0.6 * 0.08 * sim_dt,
+          f"moved {moved:.2f} m in {sim_dt:.1f} s sim time (real-time factor {sim_dt / 3.0:.2f})")
     n.spin_for(0.6)
     p0 = n.pose; n.spin_for(1.0)
     check("release stops (0.3 s timeout)", n.cmd is not None and abs(n.cmd.linear.x) < 1e-6 and math.dist(p0[:2], n.pose[:2]) < 0.01,
           f"applied {n.cmd.linear.x if n.cmd else None}, drift {math.dist(p0[:2], n.pose[:2]):.3f} m")
 
-    lock_until = time.monotonic() + 2.0
-    def locked():
-        n.lock.publish(Bool(data=True))
     def drive_locked():
-        locked()
         t = TwistStamped(); t.header.stamp = n.get_clock().now().to_msg(); t.twist.linear.x = 0.08
         n.teleop.publish(t)
+    n.lock_value = True
+    n.spin_for(0.3)               # lock engaged first (a lock-stop precedes any later stick input)
     before = n.pose
     n.spin_for(2.0, drive_locked)
     check("operator lock beats teleop", math.dist(before[:2], n.pose[:2]) < 0.02, f"moved {math.dist(before[:2], n.pose[:2]):.3f} m")
-    n.lock.publish(Bool(data=False)); n.spin_for(0.5)
+    n.lock_value = None
+    before = n.pose
+    n.spin_for(2.0, drive_locked)
+    check("no operator_lock heartbeat (gateway down) stops teleop", math.dist(before[:2], n.pose[:2]) < 0.02,
+          f"moved {math.dist(before[:2], n.pose[:2]):.3f} m")
+    n.lock_value = False; n.spin_for(0.5)
 
     # Nav2 goal 1.5 m ahead of the current position (still clear of the block).
     if not n.nav.wait_for_server(timeout_sec=10.0):
@@ -125,7 +140,7 @@ def main():
     res_fut = handle.get_result_async()
     t0 = time.monotonic()
     while not res_fut.done() and time.monotonic() - t0 < 120:
-        rclpy.spin_once(n, timeout_sec=0.1)
+        n.spin_for(0.1)
     status = res_fut.result().status if res_fut.done() else None
     err = math.dist(target, n.pose[:2])
     check("Nav2 reaches a goal 1.3 m away", status == 4 and err < 0.15, f"status={status} error={err:.2f} m in {time.monotonic() - t0:.0f} s")

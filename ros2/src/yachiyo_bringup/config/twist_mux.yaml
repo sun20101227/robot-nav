@@ -13,7 +13,9 @@ twist_mux:
         timeout: 0.3
         priority: 50
     locks:
+      # Heartbeat: operator_gateway publishes it at 10 Hz. Silence for 0.5 s counts as locked, so a crashed or
+      # missing gateway stops the car (twist_mux treats an expired lock as engaged).
       operator_lock:
         topic: operator_lock
-        timeout: 0.0
+        timeout: 0.5
         priority: 100

@@ -1,0 +1,186 @@
+"""HTTP transport for the Authority (stdlib only; same rules as the Kotlin NavHttpServer).
+
+Same-origin only (Host allow-list, Origin / Sec-Fetch-Site checks), no query strings, JSON bodies <= 256 KiB,
+every write needs X-Robot-Request: 1, every identity is rate limited (lock-stop is exempt), and the pages are a
+fixed allow-list served with a strict CSP. Tokens never appear in logs.
+"""
+import json
+import os
+import re
+import threading
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from typing import Callable, Iterable, Optional
+
+from .core import Authority, AuthorityError
+
+MAX_BODY = 262_144
+STATIC_FILES = {"/": "index.html", "/index.html": "index.html", "/display.html": "display.html",
+                "/app.js": "app.js", "/display.js": "display.js", "/common.js": "common.js", "/style.css": "style.css"}
+CSP = ("default-src 'self'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self' data:; "
+       "object-src 'none'; frame-ancestors 'none'; base-uri 'none'")
+BEARER = re.compile(r"^Bearer ([a-f0-9]{64})$")
+JSON_TYPE = re.compile(r"^application/json(\s*;.*)?$", re.IGNORECASE)
+RATE = {"controller": 40, "remote": 40, "observer": 10, "assistant": 6}
+
+
+class Gateway:
+    def __init__(self, authority: Authority, web_dir: str, allowed_hosts: Iterable[str],
+                 map_view: Callable[[], dict], sim_control: Optional[Callable[[str, dict], None]] = None):
+        self.authority = authority
+        self.web_dir = web_dir
+        self.allowed_hosts = set(allowed_hosts)
+        self.map_view = map_view
+        self.sim_control = sim_control
+        self.server: Optional[ThreadingHTTPServer] = None
+
+    # ---------- request handling (transport independent, so it can be tested directly) ----------
+    def handle(self, method: str, raw_path: str, headers, read_body: Callable[[int], bytes]):
+        """Returns (status, content_type, body_bytes, cache_control)."""
+        try:
+            host = headers.get("host") or ""
+            if host not in self.allowed_hosts:
+                return self._error(403, "Host不允许")
+            origin = headers.get("origin")
+            if (origin is not None and origin != f"http://{host}") or headers.get("sec-fetch-site") == "cross-site":
+                return self._error(403, "不允许跨源请求")
+            if "?" in raw_path or "#" in raw_path:
+                return self._error(400, "地址不能含查询参数")
+            path = raw_path
+            if not path.startswith("/api/"):
+                if method != "GET":
+                    return self._error(405, "方法不支持")
+                name = STATIC_FILES.get(path)
+                if name is None:
+                    return self._error(404, "资源不存在")
+                try:
+                    with open(os.path.join(self.web_dir, name), "rb") as f:
+                        data = f.read()
+                except OSError:
+                    return self._error(404, "资源不存在")
+                mime = "text/css" if name.endswith(".css") else "text/javascript" if name.endswith(".js") else "text/html"
+                return 200, f"{mime}; charset=utf-8", data, "no-cache"
+            if method not in ("GET", "POST"):
+                return self._error(405, "方法不支持")
+            if method == "POST" and headers.get("x-robot-request") != "1":
+                return self._error(403, "缺少操作标识")
+            a = self.authority
+            body = (lambda: self._body(headers, read_body))
+            # Pairing is the only unauthenticated API; it is globally rate limited.
+            if path == "/api/pair" and method == "POST":
+                a.rate_limit("pair", 5)
+                return self._json(200, a.pair_request(body()))
+            if path == "/api/pair/status" and method == "POST":
+                a.rate_limit("pair-status", 10)
+                return self._json(200, a.pair_status(body()))
+            m = BEARER.match(headers.get("authorization") or "")
+            ident = a.identify(m.group(1) if m else None)
+            if ident is None:
+                return self._error(401, "请输入有效令牌或完成手机配对")
+            exempt = method == "POST" and (path == "/api/stop" or (ident.role == "assistant" and path == "/api/assistant/stop"))
+            if not exempt:
+                a.rate_limit(ident.key, RATE[ident.role])
+            if path == "/api/capabilities" and method == "GET":
+                return self._json(200, a.capabilities(ident))
+            if path.startswith("/api/assistant/"):
+                if ident.role != "assistant":
+                    return self._error(403, "该身份没有接口权限")
+                if path == "/api/assistant/state" and method == "GET":
+                    return self._json(200, a.assistant_state())
+                if path == "/api/assistant/goal" and method == "POST":
+                    return self._json(200, a.propose_goal(body()))
+                if path == "/api/assistant/stop" and method == "POST":
+                    body()
+                    return self._json(200, a.assistant_stop())
+                return self._error(404, "助手接口不存在")
+            if ident.role == "assistant":
+                return self._error(403, "该身份没有接口权限")
+            if path == "/api/state" and method == "GET":
+                return self._json(200, a.state(ident))
+            if path == "/api/map" and method == "GET":
+                return self._json(200, self.map_view())
+            if ident.role == "observer":
+                return self._error(403, "只读身份不能操作")
+            if path == "/api/logs" and method == "GET":
+                return self._json(200, a.logs())
+            if path == "/api/stop" and method == "POST":
+                return self._json(200, a.soft_stop(ident, body()))
+            if path == "/api/lease" and method == "POST":
+                return self._json(200, a.acquire(ident, body()))
+            if path == "/api/control" and method == "POST":
+                return self._json(200, a.command(ident, body()))
+            if path == "/api/sim" and method == "POST":
+                if self.sim_control is None or ident.role != "controller":
+                    return self._error(403, "仅仿真模式下的车上控制端可用")
+                b = body()
+                if not isinstance(b, dict) or not isinstance(b.get("name"), str):
+                    return self._error(422, "缺少 name")
+                with a.lock:
+                    self.sim_control(b["name"], b)
+                return self._json(200, a.state(ident))
+            return self._error(404, "接口不存在")
+        except AuthorityError as e:
+            return self._error(e.status, str(e))
+        except Exception:  # noqa: BLE001 - never leak internals; never grant motion on an error
+            return self._error(500, "服务处理失败，未授予运动许可")
+
+    @staticmethod
+    def _body(headers, read_body):
+        if not JSON_TYPE.match(headers.get("content-type") or ""):
+            raise AuthorityError(415, "需要JSON请求")
+        try:
+            length = int(headers.get("content-length"))
+        except (TypeError, ValueError):
+            raise AuthorityError(411, "需要 Content-Length")
+        if length < 0 or length > MAX_BODY:
+            raise AuthorityError(413, "请求过大")
+        data = read_body(length)
+        if len(data) != length:
+            raise AuthorityError(400, "请求体不完整")
+        try:
+            return json.loads(data.decode("utf-8"))
+        except Exception:  # noqa: BLE001
+            raise AuthorityError(400, "JSON无效")
+
+    @staticmethod
+    def _json(status, obj):
+        return status, "application/json; charset=utf-8", json.dumps(obj, ensure_ascii=False).encode("utf-8"), "no-store"
+
+    def _error(self, status, message):
+        return self._json(status, {"error": message})
+
+    # ---------- server ----------
+    def start(self, bind: str, port: int) -> ThreadingHTTPServer:
+        gateway = self
+
+        class Handler(BaseHTTPRequestHandler):
+            server_version = "yachiyo-operator"
+            sys_version = ""
+
+            def _run(self):
+                headers = {k.lower(): v for k, v in self.headers.items()}
+                status, ctype, data, cache = gateway.handle(self.command, self.path, headers, self.rfile.read)
+                self.send_response(status)
+                self.send_header("Content-Type", ctype)
+                self.send_header("Content-Length", str(len(data)))
+                self.send_header("Cache-Control", cache)
+                self.send_header("Content-Security-Policy", CSP)
+                self.send_header("X-Content-Type-Options", "nosniff")
+                self.send_header("Referrer-Policy", "no-referrer")
+                self.send_header("X-Frame-Options", "DENY")
+                self.end_headers()
+                self.wfile.write(data)
+
+            do_GET = do_POST = do_PUT = do_DELETE = do_PATCH = do_OPTIONS = _run
+
+            def log_message(self, fmt, *args):  # request lines only ever contain paths; keep the console quiet
+                pass
+
+        self.server = ThreadingHTTPServer((bind, port), Handler)
+        self.server.daemon_threads = True
+        threading.Thread(target=self.server.serve_forever, name="operator-http", daemon=True).start()
+        return self.server
+
+    def stop(self):
+        if self.server is not None:
+            self.server.shutdown()
+            self.server.server_close()

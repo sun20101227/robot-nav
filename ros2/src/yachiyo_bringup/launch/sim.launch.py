@@ -37,6 +37,11 @@ def generate_launch_description():
         DeclareLaunchArgument("x", default_value="1.5"),
         DeclareLaunchArgument("y", default_value="4.0"),
         DeclareLaunchArgument("yaw", default_value="0.0"),
+        # operator:=true adds the operator gateway (phone page on http://127.0.0.1:8766/) and lets cmd_vel_unstamp
+        # play the ESP32 (clear / arm / start button / stop). Without it, twist_mux needs another operator_lock
+        # heartbeat (tools/sim_acceptance.py sends one).
+        DeclareLaunchArgument("operator", default_value="false"),
+        DeclareLaunchArgument("operator_data", default_value="~/.local/share/yachiyo_operator-sim"),
         IncludeLaunchDescription(PythonLaunchDescriptionSource(gz_launch), launch_arguments={"gz_args": gz_args}.items()),
         Node(package="robot_state_publisher", executable="robot_state_publisher", output="screen",
              parameters=[{"robot_description": robot_description}, sim_time]),
@@ -46,7 +51,11 @@ def generate_launch_description():
         Node(package="ros_gz_bridge", executable="parameter_bridge", output="screen",
              parameters=[{"config_file": os.path.join(bringup, "config", "gz_bridge.yaml")}, sim_time]),
         Node(package="yachiyo_base", executable="sonar_ranges", output="screen", parameters=[sim_time]),
-        Node(package="yachiyo_base", executable="cmd_vel_unstamp", output="screen", parameters=[sim_time]),
+        Node(package="yachiyo_base", executable="cmd_vel_unstamp", output="screen",
+             parameters=[sim_time, {"emulate_mcu": ParameterValue(LaunchConfiguration("operator"), value_type=bool)}]),
+        Node(package="yachiyo_operator", executable="operator_gateway", output="screen",
+             parameters=[sim_time, {"simulation": True, "data_dir": LaunchConfiguration("operator_data")}],
+             condition=IfCondition(LaunchConfiguration("operator"))),
         Node(package="robot_localization", executable="ekf_node", name="ekf_filter_node", output="screen",
              parameters=[os.path.join(bringup, "config", "ekf.yaml"), sim_time]),
         # Without SLAM the map frame is the odometry frame; with slam:=true slam_toolbox publishes map -> odom.

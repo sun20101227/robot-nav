@@ -25,6 +25,8 @@ def generate_launch_description():
         DeclareLaunchArgument("port", default_value="/dev/esp32"),
         DeclareLaunchArgument("lidar_port", default_value="/dev/ld19"),
         DeclareLaunchArgument("nav", default_value="true"),
+        # Host:port values phones may use to open the page (add the Pi's address at deployment).
+        DeclareLaunchArgument("operator_hosts", default_value="yachiyo.local:8766,127.0.0.1:8766,localhost:8766"),
         Node(package="robot_state_publisher", executable="robot_state_publisher", output="screen",
              parameters=[{"robot_description": robot_description}]),
         Node(package="yachiyo_base", executable="esp32_bridge", output="screen",
@@ -40,4 +42,7 @@ def generate_launch_description():
              parameters=[os.path.join(bringup, "config", "twist_mux.yaml")], remappings=[("cmd_vel_out", "cmd_vel_muxed")]),
         IncludeLaunchDescription(PythonLaunchDescriptionSource(os.path.join(bringup, "launch", "nav.launch.py")),
                                  condition=IfCondition(LaunchConfiguration("nav"))),
+        # Phone / on-board screen / assistant entry point; also the operator_lock heartbeat twist_mux requires.
+        Node(package="yachiyo_operator", executable="operator_gateway", output="screen",
+             parameters=[{"simulation": False, "bind": "0.0.0.0", "allowed_hosts": LaunchConfiguration("operator_hosts")}]),
     ])

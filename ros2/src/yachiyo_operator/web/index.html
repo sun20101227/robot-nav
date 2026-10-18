@@ -1,0 +1,81 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>八千代遥控台</title>
+<link rel="stylesheet" href="/style.css">
+<script type="module" src="/app.js"></script>
+</head>
+<body>
+<h1>八千代遥控台 <span id="mode" class="muted"></span></h1>
+
+<section id="pair" class="panel hidden">
+  <h2>连接小车</h2>
+  <p class="muted">在车上屏点“开放配对”，输入车上屏显示的 6 位配对码；车上屏点“允许”后即可控制。</p>
+  <div class="row"><input id="pair-code" type="text" inputmode="numeric" maxlength="6" placeholder="6 位配对码" autocomplete="off" class="grow"></div>
+  <div class="row" data-gap><input id="pair-device" type="text" maxlength="40" placeholder="本机名称，例如：我的手机" class="grow"></div>
+  <div class="row" data-gap><button id="pair-submit" class="primary grow" type="button">请求配对</button></div>
+  <p id="pair-status" class="muted"></p>
+  <details><summary class="muted">车上屏 / 电脑：使用控制令牌</summary>
+    <div class="row" data-gap><input id="token-input" type="password" autocomplete="off" placeholder="64 位控制令牌" class="grow"><button id="token-submit" type="button">使用</button></div>
+  </details>
+</section>
+
+<section id="main" class="hidden">
+  <div class="panel">
+    <div class="row"><span id="state" class="pill">—</span><span id="lease" class="muted grow"></span><button id="forget" type="button">断开</button></div>
+    <div id="reason" class="reason"></div>
+    <div id="flags" class="flags muted" data-gap></div>
+  </div>
+
+  <div id="press" class="panel press hidden">请到车上按启动按钮（只能在车上启动）。按下前小车不会动。</div>
+
+  <div id="goal" class="panel goal hidden">
+    <h2>语音助手提出的目标</h2>
+    <div class="row"><span id="goal-text" class="grow"></span><button id="goal-accept" class="primary" type="button">采纳</button></div>
+    <p class="muted">采纳后只设为目标，不会自动启动。</p>
+  </div>
+
+  <div class="panel">
+    <div class="row" data-gap-bottom>
+      <button id="acquire" class="primary" type="button">申请控制</button>
+      <button id="release" type="button">交还控制</button>
+      <span class="muted grow" id="target-text">点地图选目标</span>
+    </div>
+    <canvas id="map" width="600" height="480" aria-label="地图"></canvas>
+    <p class="muted">深色为障碍，浅色为膨胀区，灰色为未知；虚线圆为外廓半径。持有控制后点地图选择目标。</p>
+  </div>
+
+  <div class="panel">
+    <div class="row">
+      <button id="clear" type="button">人工清锁</button>
+      <button id="pause" type="button">暂停（取消导航）</button>
+    </div>
+    <div data-gap id="slide" class="slide disabled"><div class="label">向右滑动：开始导航</div><div class="knob">▶</div></div>
+    <p class="muted">滑动后还要在车上按启动按钮；急停须释放。</p>
+  </div>
+
+  <div id="manual" class="panel">
+    <h2>手动遥控（按住才走，松手即停）</h2>
+    <div class="row"><button id="manual-start" type="button">进入手动遥控</button></div>
+    <div id="joy" class="joy" data-gap><div class="stick"></div></div>
+    <p class="muted">摇杆上下：前进后退；左右：转向。四驱不能横移；外廓速度不超过 0.10 m/s。</p>
+  </div>
+
+  <div id="controller-tools" class="panel hidden">
+    <h2>手机配对（仅车上屏）</h2>
+    <div class="row"><button id="pair-open" type="button">开放配对 60 秒</button><span id="pair-code-show" class="code"></span></div>
+    <div id="pair-requests" class="list"></div>
+    <div id="devices" class="list"></div>
+  </div>
+
+  <div id="sim-tools" class="panel hidden">
+    <h2>仿真控制</h2>
+    <div class="row"><button id="sim-press" type="button">模拟：按车上启动按钮</button></div>
+  </div>
+</section>
+
+<button id="stop" type="button">锁停</button>
+</body>
+</html>

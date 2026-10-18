@@ -27,6 +27,7 @@ from . import protocol as p
 from .link import Esp32Link
 from .odometry import SkidOdometry
 
+STATE_NAME = {p.STATE_LOCKED: "LOCKED", p.STATE_IDLE: "IDLE", p.STATE_ARMED: "ARMED", p.STATE_RUNNING: "RUNNING"}
 STATE_TEXT = {p.STATE_LOCKED: "锁定", p.STATE_IDLE: "已清锁未启动", p.STATE_ARMED: "等待车上启动按钮", p.STATE_RUNNING: "运行"}
 
 
@@ -180,10 +181,13 @@ class Esp32Bridge(Node):
         if s is None or not self.link.status_fresh(now):
             d.level = DiagnosticStatus.ERROR
             d.message = "下位机无状态（串口未连接或无数据）"
+            d.values = [KeyValue(key="state", value="OFFLINE")]
         else:
             d.level = DiagnosticStatus.OK if s.running else DiagnosticStatus.WARN
             d.message = STATE_TEXT.get(s.state, str(s.state)) + (f"：{s.fault_text()}" if s.faults else "")
-            kv = {"session": f"{s.session:08x}", "faults": f"0x{s.faults:04x}", "estop_released": str(s.flag(p.FLAG_ESTOP_RELEASED)),
+            # "state" is machine-readable (operator_gateway); "faults_text" is for people.
+            kv = {"state": STATE_NAME.get(s.state, "LOCKED"), "faults_text": s.fault_text() if s.faults else "",
+                  "flags": f"0x{s.flags:02x}", "session": f"{s.session:08x}", "faults": f"0x{s.faults:04x}", "estop_released": str(s.flag(p.FLAG_ESTOP_RELEASED)),
                   "imu_valid": str(s.imu_valid), "pitch_deg": f"{s.pitch_mrad * 0.18 / math.pi:.1f}",
                   "roll_deg": f"{s.roll_mrad * 0.18 / math.pi:.1f}", "bumpers": f"0x{s.bumper_mask:02x}",
                   "side_mismatch": self.odom.side_mismatch() or "", "effective_track_m": f"{self.odom.effective_track() or 0:.3f}"}

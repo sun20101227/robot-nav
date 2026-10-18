@@ -8,9 +8,10 @@
 |---|---|
 | `yachiyo_base` | `ld19`：LD19 激光雷达驱动（/scan；一圈不完整、转速异常、断流时整圈丢弃）。`esp32_bridge`：协议 v2 的 ROS 节点（/cmd_vel → 速度帧，STATUS → /odom、/imu/data、/range/*、/diagnostics；清锁/布防/停止服务）。纯 Python 的协议、链路、四驱里程计（陀螺仪修正转角、有效轮距标定、单轮异常）可脱离 ROS 测试。仿真适配：`sonar_ranges`、`cmd_vel_unstamp`（模拟桥接的 0.3 s 超时与外廓限速）。 |
 | `yachiyo_description` | 四驱滑移转向 URDF（尺寸为占位值），含 Gazebo 的 IMU、前置 LD19 激光雷达、8 路超声（后 4、左 2、右 2）。 |
+| `yachiyo_operator` | `operator_gateway`：手机 / 车上屏 / 语音助手的入口。控制租约（车上屏 1.5 s、手机 0.5 s，过期即锁停）、手机配对（6 位码 + 车上屏允许，令牌只交付一次、只存哈希）、软件锁停（不限流）、助手只能提案和锁停。启动规则：选目标 → 滑动启动（布防）→ 车上实体按钮 → Nav2 导航。网页：`/`（遥控台：代价地图 / SLAM 地图、选点、滑动启动、按住摇杆遥控）、`/display.html`（只读大屏）。规则在纯 Python 的 `core.py`，HTTP 规则在 `http_api.py`（同源、Host 白名单、无查询参数、写操作需 `X-Robot-Request`、256 KiB 上限、CSP）。 |
 | `yachiyo_bringup` | `sim.launch.py`（Gazebo + 全套）、`robot.launch.py`（真车）、`nav.launch.py`（Nav2）；Nav2 / EKF / twist_mux / 桥接参数；室内测试场景。 |
 
-速度链：Nav2 控制器 → 速度平滑 → twist_mux（锁停 100 > 手机遥控 50 > 导航 10）→ 碰撞监控（激光雷达 + 超声，0.55 m 停车 / 0.85 m 降速）→ /cmd_vel → esp32_bridge（或仿真适配）→ ESP32（最终否决）。全链路使用 TwistStamped。
+速度链：Nav2 控制器 → 速度平滑 → twist_mux（锁停 100 > 手机遥控 50 > 导航 10；锁停话题是操作网关的 10 Hz 心跳，0.5 s 收不到即视为锁停）→ 碰撞监控（激光雷达 + 超声，0.55 m 停车 / 0.85 m 降速）→ /cmd_vel → esp32_bridge（或仿真适配）→ ESP32（最终否决）。全链路使用 TwistStamped。
 
 ## 电脑上的仿真（WSL2 发行版 `robotnav-ros`）
 
@@ -23,13 +24,21 @@ wsl.exe -d robotnav-ros -u robot -e bash tools/wsl_build.sh
 ros2 launch yachiyo_bringup sim.launch.py
 # 验收（另开终端）
 python3 tools/sim_acceptance.py
+# 带操作网关与模拟下位机（清锁 / 布防 / 车上按钮 / 停止）：浏览器打开 http://127.0.0.1:8766/
+ros2 launch yachiyo_bringup sim.launch.py operator:=true
+python3 tools/operator_acceptance.py
 ```
 
-验收脚本检查：传感器话题（含 /scan）、遥控开动、松手停车、锁停优先、Nav2 到达目标、碰撞监控在方块前停车（前方靠激光雷达）、实际外廓速度 ≤ 0.10 m/s。2026-10-18：7/7 通过。建图：`sim.launch.py slam:=true`。
+验收脚本检查：传感器话题（含 /scan）、遥控开动、松手停车、锁停优先、无锁停心跳即停车、Nav2 到达目标、碰撞监控在方块前停车（前方靠激光雷达）、实际外廓速度 ≤ 0.10 m/s（行驶距离按仿真时间判断，不受主机负载影响）。2026-10-18：8/8 通过。建图：`sim.launch.py slam:=true`。
+
+`operator_acceptance.py`（纯 HTTP，像手机一样操作）检查：上电锁停、只读身份不能控制、未清锁不能启动、清锁 → 布防 → 车上按钮 → 运行、按住摇杆开动、松手停车、拒绝横移、网页目标经 Nav2 到达、停止续租即锁停、锁停不限流、手机配对令牌只交付一次、手机租约 0.5 s、手机启动必须滑动确认、撤销后的手机被拒。2026-10-18：19/19 通过。
+
+仿真令牌在 WSL 的 `~/.local/share/yachiyo_operator-sim/`（权限 600，不在日志中显示）；真车在 `~/.local/share/yachiyo_operator/`，首次启动自动生成。
 
 ## 注意
 
 - 不运行 SLAM 时：map 与 odom 重合（静态变换），两个代价地图都是滚动窗口，由激光雷达与超声填充。
 - Gazebo 传感器必须写 gz_frame_id，否则数据坐标系不在 TF 中，Nav2 会拒收（碰撞监控随之停车）。
 - 超声“量程内无回波”发布最大量程（4.0 m）；真车上无效读数发布 NaN，碰撞监控会因此停车（失效安全）。
-- 真车树莓派：同一脚本加 `--no-sim`（不装 Gazebo）；`robot.launch.py`（默认串口 `/dev/esp32`、激光雷达 `/dev/ld19`，由部署时的 udev 规则建立）。
+- 真车树莓派：同一脚本加 `--no-sim`（不装 Gazebo）；`robot.launch.py`（默认串口 `/dev/esp32`、激光雷达 `/dev/ld19`，由部署时的 udev 规则建立）。操作网关监听 0.0.0.0:8766，手机用的地址要加进 `operator_hosts`（例如 `operator_hosts:=192.168.1.20:8766,yachiyo.local:8766`）。
+- 真车必须运行操作网关：它是 twist_mux 锁停话题的心跳来源，网关不在时底盘不会动。
