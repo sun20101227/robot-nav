@@ -1,7 +1,8 @@
 """Simulation-only adapters so the simulated robot exposes the same interfaces as the real one.
 
 sonar_ranges: Gazebo narrow gpu_lidar "sonar/<name>" (LaserScan) -> "range/<name>" (sensor_msgs/Range, ULTRASOUND).
-              Nearest finite return; no return -> +inf ("nothing within range", REP 117).
+              Nearest finite return; no return -> max_range ("nothing within range"). +inf is avoided on purpose:
+              Nav2's collision monitor treats an out-of-range reading as invalid data and stops the robot.
 cmd_vel_unstamp: "cmd_vel" (TwistStamped, after collision_monitor) -> "cmd_vel_gz" (Twist) for ros_gz_bridge.
 """
 import math
@@ -31,15 +32,40 @@ class SonarRanges(Node):
         out.radiation_type = Range.ULTRASOUND
         out.field_of_view = self.fov
         out.min_range, out.max_range = 0.02, 4.0
-        out.range = min(hits) if hits else math.inf
+        out.range = min(min(hits), out.max_range) if hits else out.max_range
         self.pubs[name].publish(out)
 
 
 class CmdVelUnstamp(Node):
+    """Stands in for esp32_bridge + ESP32 in simulation: the same 0.3 s command timeout (release = stop), lateral
+    velocity dropped (skid-steer), outline-speed scaling |v| + |w|*R <= limit, and a steady 20 Hz output so the
+    Gazebo drive never keeps a stale command."""
+
     def __init__(self):
         super().__init__("cmd_vel_unstamp")
+        self.timeout = float(self.declare_parameter("cmd_timeout_s", 0.3).value)
+        self.radius = float(self.declare_parameter("envelope_radius_m", 0.32).value)
+        self.limit = float(self.declare_parameter("max_envelope_mps", 0.10).value)
         self.pub = self.create_publisher(Twist, "cmd_vel_gz", 10)
-        self.create_subscription(TwistStamped, "cmd_vel", lambda m: self.pub.publish(m.twist), 10)
+        self.last = None
+        self.last_time = None
+        self.create_subscription(TwistStamped, "cmd_vel", self._on_cmd, 10)
+        self.create_timer(0.05, self._tick)
+
+    def _on_cmd(self, m):
+        self.last = m.twist
+        self.last_time = self.get_clock().now()
+
+    def _tick(self):
+        out = Twist()
+        if (self.last is not None and self.last_time is not None
+                and (self.get_clock().now() - self.last_time).nanoseconds < self.timeout * 1e9):
+            vx, w = self.last.linear.x, self.last.angular.z
+            if math.isfinite(vx) and math.isfinite(w):
+                e = abs(vx) + abs(w) * self.radius
+                k = self.limit / e if e > self.limit else 1.0
+                out.linear.x, out.angular.z = vx * k, w * k
+        self.pub.publish(out)
 
 
 def _spin(node_cls):

@@ -3,7 +3,7 @@
   <name>yachiyo_bringup</name>
   <version>0.1.0</version>
   <description>Launch files and parameters: Gazebo simulation and the real robot on Nav2.</description>
-  <maintainer email="robot-nav@localhost">robot-nav</maintainer>
+  <maintainer email="robot-nav@example.com">robot-nav</maintainer>
   <license>Proprietary</license>
   <exec_depend>yachiyo_base</exec_depend>
   <exec_depend>yachiyo_description</exec_depend>

@@ -1,0 +1,39 @@
+"""The real validation chassis on the Pi: ESP32 bridge + EKF + twist_mux + Nav2.
+
+ros2 launch yachiyo_bringup robot.launch.py [port:=/dev/ttyUSB0] [nav:=true]
+Motors stay disabled in the firmware build until the bench tests pass; this launch only talks to the ESP32.
+"""
+import os
+
+from ament_index_python.packages import get_package_share_directory
+from launch import LaunchDescription
+from launch.actions import DeclareLaunchArgument, IncludeLaunchDescription
+from launch.conditions import IfCondition
+from launch.launch_description_sources import PythonLaunchDescriptionSource
+from launch.substitutions import Command, LaunchConfiguration
+from launch_ros.actions import Node
+from launch_ros.parameter_descriptions import ParameterValue
+
+
+def generate_launch_description():
+    bringup = get_package_share_directory("yachiyo_bringup")
+    description = get_package_share_directory("yachiyo_description")
+    robot_description = ParameterValue(
+        Command(["xacro ", os.path.join(description, "urdf", "yachiyo.urdf.xacro"), " sim:=false lidar:=false"]), value_type=str)
+    return LaunchDescription([
+        DeclareLaunchArgument("port", default_value="/dev/ttyUSB0"),
+        DeclareLaunchArgument("nav", default_value="true"),
+        Node(package="robot_state_publisher", executable="robot_state_publisher", output="screen",
+             parameters=[{"robot_description": robot_description}]),
+        Node(package="yachiyo_base", executable="esp32_bridge", output="screen",
+             parameters=[{"port": LaunchConfiguration("port"), "installed_ranges": ["FL", "FR", "RF", "BR", "BL", "LF"],
+                          "envelope_radius_m": 0.32, "track_m": 0.45}]),
+        Node(package="robot_localization", executable="ekf_node", name="ekf_filter_node", output="screen",
+             parameters=[os.path.join(bringup, "config", "ekf.yaml")]),
+        Node(package="tf2_ros", executable="static_transform_publisher", name="map_to_odom",
+             arguments=["--frame-id", "map", "--child-frame-id", "odom"]),
+        Node(package="twist_mux", executable="twist_mux", output="screen",
+             parameters=[os.path.join(bringup, "config", "twist_mux.yaml")], remappings=[("cmd_vel_out", "cmd_vel_muxed")]),
+        IncludeLaunchDescription(PythonLaunchDescriptionSource(os.path.join(bringup, "launch", "nav.launch.py")),
+                                 condition=IfCondition(LaunchConfiguration("nav"))),
+    ])

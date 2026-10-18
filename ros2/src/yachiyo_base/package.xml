@@ -3,7 +3,7 @@
   <name>yachiyo_base</name>
   <version>0.1.0</version>
   <description>Bridge between ROS 2 (Nav2) and the ESP32 safety controller over serial protocol v2.</description>
-  <maintainer email="robot-nav@localhost">robot-nav</maintainer>
+  <maintainer email="robot-nav@example.com">robot-nav</maintainer>
   <license>Proprietary</license>
   <exec_depend>rclpy</exec_depend>
   <exec_depend>geometry_msgs</exec_depend>

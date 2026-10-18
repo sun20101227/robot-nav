@@ -168,8 +168,9 @@ class Esp32Bridge(Node):
             r.radiation_type = Range.ULTRASOUND
             r.field_of_view = self.range_fov
             r.min_range, r.max_range = 0.02, 4.0
-            # Invalid or stale is reported as "nothing measurable" only via NaN, never as free space.
-            r.range = s.ranges_mm[i] / 1000.0 if s.range_valid(i) else float("nan")
+            # Invalid or stale -> NaN: never free space, and Nav2's collision monitor stops on invalid data.
+            # Valid readings beyond the sensor's reach are clamped to max_range ("nothing within range").
+            r.range = min(s.ranges_mm[i] / 1000.0, r.max_range) if s.range_valid(i) else float("nan")
             pub.publish(r)
 
     def _publish_diagnostics(self):
