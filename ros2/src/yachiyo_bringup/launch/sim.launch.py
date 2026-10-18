@@ -9,7 +9,7 @@ import os
 from ament_index_python.packages import get_package_share_directory
 from launch import LaunchDescription
 from launch.actions import DeclareLaunchArgument, IncludeLaunchDescription
-from launch.conditions import IfCondition
+from launch.conditions import IfCondition, UnlessCondition
 from launch.launch_description_sources import PythonLaunchDescriptionSource
 from launch.substitutions import Command, LaunchConfiguration, PythonExpression
 from launch_ros.actions import Node
@@ -32,7 +32,8 @@ def generate_launch_description():
         DeclareLaunchArgument("world", default_value=os.path.join(bringup, "worlds", "test_hall.sdf")),
         DeclareLaunchArgument("gui", default_value="false"),
         DeclareLaunchArgument("nav", default_value="true"),
-        DeclareLaunchArgument("lidar", default_value="false"),
+        DeclareLaunchArgument("lidar", default_value="true"),
+        DeclareLaunchArgument("slam", default_value="false"),
         DeclareLaunchArgument("x", default_value="1.5"),
         DeclareLaunchArgument("y", default_value="4.0"),
         DeclareLaunchArgument("yaw", default_value="0.0"),
@@ -48,9 +49,17 @@ def generate_launch_description():
         Node(package="yachiyo_base", executable="cmd_vel_unstamp", output="screen", parameters=[sim_time]),
         Node(package="robot_localization", executable="ekf_node", name="ekf_filter_node", output="screen",
              parameters=[os.path.join(bringup, "config", "ekf.yaml"), sim_time]),
-        # No lidar, no map: the map frame is the odometry frame.
+        # Without SLAM the map frame is the odometry frame; with slam:=true slam_toolbox publishes map -> odom.
         Node(package="tf2_ros", executable="static_transform_publisher", name="map_to_odom",
-             arguments=["--frame-id", "map", "--child-frame-id", "odom"], parameters=[sim_time]),
+             arguments=["--frame-id", "map", "--child-frame-id", "odom"], parameters=[sim_time],
+             condition=UnlessCondition(LaunchConfiguration("slam"))),
+        Node(package="slam_toolbox", executable="async_slam_toolbox_node", name="slam_toolbox", output="screen",
+             parameters=[os.path.join(bringup, "config", "slam.yaml"), sim_time],
+             condition=IfCondition(LaunchConfiguration("slam"))),
+        # slam_toolbox is a lifecycle node in Jazzy: configure and activate it automatically.
+        Node(package="nav2_lifecycle_manager", executable="lifecycle_manager", name="lifecycle_manager_slam", output="screen",
+             parameters=[sim_time, {"autostart": True}, {"node_names": ["slam_toolbox"]}],
+             condition=IfCondition(LaunchConfiguration("slam"))),
         Node(package="twist_mux", executable="twist_mux", output="screen",
              parameters=[os.path.join(bringup, "config", "twist_mux.yaml"), sim_time],
              remappings=[("cmd_vel_out", "cmd_vel_muxed")]),

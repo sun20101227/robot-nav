@@ -19,16 +19,19 @@ def generate_launch_description():
     bringup = get_package_share_directory("yachiyo_bringup")
     description = get_package_share_directory("yachiyo_description")
     robot_description = ParameterValue(
-        Command(["xacro ", os.path.join(description, "urdf", "yachiyo.urdf.xacro"), " sim:=false lidar:=false"]), value_type=str)
+        Command(["xacro ", os.path.join(description, "urdf", "yachiyo.urdf.xacro"), " sim:=false lidar:=true"]), value_type=str)
     return LaunchDescription([
         # udev alias created at deployment (N6); the ESP32-S3's native USB shows up as /dev/ttyACM*.
         DeclareLaunchArgument("port", default_value="/dev/esp32"),
+        DeclareLaunchArgument("lidar_port", default_value="/dev/ld19"),
         DeclareLaunchArgument("nav", default_value="true"),
         Node(package="robot_state_publisher", executable="robot_state_publisher", output="screen",
              parameters=[{"robot_description": robot_description}]),
         Node(package="yachiyo_base", executable="esp32_bridge", output="screen",
-             parameters=[{"port": LaunchConfiguration("port"), "installed_ranges": ["FL", "FR", "RF", "BR", "BL", "LF"],
-                          "envelope_radius_m": 0.35, "track_m": 0.45}]),
+             parameters=[{"port": LaunchConfiguration("port"), "envelope_radius_m": 0.35, "track_m": 0.45}]),
+        # LD19 on its USB-UART adapter (udev alias /dev/ld19); confirm `clockwise` on the delivered unit.
+        Node(package="yachiyo_base", executable="ld19", output="screen",
+             parameters=[{"port": LaunchConfiguration("lidar_port"), "frame_id": "laser", "clockwise": True}]),
         Node(package="robot_localization", executable="ekf_node", name="ekf_filter_node", output="screen",
              parameters=[os.path.join(bringup, "config", "ekf.yaml")]),
         Node(package="tf2_ros", executable="static_transform_publisher", name="map_to_odom",

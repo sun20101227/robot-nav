@@ -27,9 +27,10 @@
 #ifndef ROBOT_TRACK_MM
 #define ROBOT_TRACK_MM 450
 #endif
-// Fitted ultrasonics, bit i = protocol channel i (FL FR RF RR BR BL LB LF). 0xB7 = FL FR RF BR BL LF.
+// Fitted ultrasonics, bit i = protocol channel i: BLC BL BR BRC (rear) RF RB (right) LB LF (left); all eight fitted.
+// The front is covered by the lidar on the Pi; the MCU's own front protection is the bumper switch and the watchdog.
 #ifndef ROBOT_INSTALLED_RANGES
-#define ROBOT_INSTALLED_RANGES 0xB7
+#define ROBOT_INSTALLED_RANGES 0xFF
 #endif
 // Sweep radius about the body centre (chassis 0.50 x 0.40 m, wheels outside: footprint 0.52 x 0.46 m, half
 // diagonal about 347 mm -> 350). Design value until

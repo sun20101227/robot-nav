@@ -14,5 +14,6 @@ setup(
     tests_require=["pytest"],
     entry_points={"console_scripts": ["esp32_bridge = yachiyo_base.bridge_node:main",
                                      "sonar_ranges = yachiyo_base.sim_adapters:sonar_main",
-                                     "cmd_vel_unstamp = yachiyo_base.sim_adapters:unstamp_main"]},
+                                     "cmd_vel_unstamp = yachiyo_base.sim_adapters:unstamp_main",
+                                     "ld19 = yachiyo_base.ld19_node:main"]},
 )

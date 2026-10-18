@@ -15,7 +15,7 @@ from geometry_msgs.msg import PoseStamped, Twist, TwistStamped
 from nav_msgs.msg import Odometry
 from nav2_msgs.action import NavigateToPose
 from nav2_msgs.msg import CollisionMonitorState
-from sensor_msgs.msg import Imu, Range
+from sensor_msgs.msg import Imu, LaserScan, Range
 from std_msgs.msg import Bool
 
 SPAWN = (1.5, 4.0)
@@ -30,8 +30,8 @@ class Probe(Node):
         self.cmd = None
         self.max_envelope = 0.0
         self.cm_state = None
-        for name, typ, qos in (("odom", Odometry, 10), ("imu/data", Imu, qos_profile_sensor_data),
-                               ("range/FL", Range, qos_profile_sensor_data), ("range/BL", Range, qos_profile_sensor_data)):
+        for name, typ, qos in (("odom", Odometry, 10), ("imu/data", Imu, qos_profile_sensor_data), ("scan", LaserScan, qos_profile_sensor_data),
+                               ("range/BL", Range, qos_profile_sensor_data), ("range/LF", Range, qos_profile_sensor_data)):
             self.create_subscription(typ, name, lambda m, n=name: self.seen.__setitem__(n, m), qos)
         self.create_subscription(Odometry, "odometry/filtered", self._on_pose, 10)
         self.nav_max_envelope = 0.0
@@ -87,7 +87,7 @@ def main():
         print(("PASS " if ok else "FAIL ") + name + (f" — {detail}" if detail else ""), flush=True)
 
     n.spin_for(5.0)
-    check("sensors publish (odom, imu, ranges, EKF)", all(k in n.seen for k in ("odom", "imu/data", "range/FL", "range/BL")) and n.pose is not None,
+    check("sensors publish (odom, imu, lidar, ranges, EKF)", all(k in n.seen for k in ("odom", "imu/data", "scan", "range/BL", "range/LF")) and n.pose is not None,
           f"seen={sorted(n.seen)} pose={n.pose}")
 
     start = n.pose

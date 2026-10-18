@@ -15,9 +15,11 @@ VELOCITY_SIZE = 6
 STATUS_SIZE = 48
 MAX_AXIS_MMPS = 150
 MAX_ANGULAR_MRADPS = 300
-ULTRASONIC_COUNT = 8   # FL, FR, RF, RR, BR, BL, LB, LF
+ULTRASONIC_COUNT = 8   # channel order below; front is covered by the lidar (plan v8.1)
 WHEEL_COUNT = 4        # FL, FR, RL, RR
-ULTRASONIC_NAMES = ("FL", "FR", "RF", "RR", "BR", "BL", "LB", "LF")
+# Rear four (left corner, left, right, right corner) and two per side; channel i fires together with i+4, so each
+# pair faces well apart: BLC/RF, BL/RB, BR/LB, BRC/LF.
+ULTRASONIC_NAMES = ("BLC", "BL", "BR", "BRC", "RF", "RB", "LB", "LF")
 
 STATE_LOCKED, STATE_IDLE, STATE_ARMED, STATE_RUNNING = 0, 1, 2, 3
 FLAG_REMOTE_START_KEY, FLAG_ESTOP_RX_ONLINE, FLAG_ESTOP_RELEASED = 1, 2, 4

@@ -39,7 +39,7 @@ class Esp32Bridge(Node):
         self.max_envelope = float(self.declare_parameter("max_envelope_mps", 0.10).value)
         self.cmd_timeout = float(self.declare_parameter("cmd_timeout_s", 0.3).value)
         rate = float(self.declare_parameter("rate_hz", 20.0).value)
-        self.installed = list(self.declare_parameter("installed_ranges", ["FL", "FR", "BR", "BL"]).value)
+        self.installed = list(self.declare_parameter("installed_ranges", list(p.ULTRASONIC_NAMES)).value)
         self.range_fov = float(self.declare_parameter("range_fov_rad", 0.26).value)
         self.odom = SkidOdometry(float(self.declare_parameter("ticks_per_metre", 2000.0).value),
                                  float(self.declare_parameter("track_m", 0.40).value))

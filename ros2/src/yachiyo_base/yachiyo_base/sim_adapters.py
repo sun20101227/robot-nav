@@ -17,7 +17,7 @@ from sensor_msgs.msg import LaserScan, Range
 class SonarRanges(Node):
     def __init__(self):
         super().__init__("sonar_ranges")
-        names = list(self.declare_parameter("names", ["FL", "FR", "BR", "BL", "RF", "LF"]).value)
+        names = list(self.declare_parameter("names", ["BLC", "BL", "BR", "BRC", "RF", "RB", "LB", "LF"]).value)
         self.fov = float(self.declare_parameter("field_of_view", 0.26).value)
         self.pubs = {}
         for n in names:

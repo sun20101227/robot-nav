@@ -1,10 +1,11 @@
 # Nav2 (Jazzy) for the 移动版八千代 validation chassis: four-wheel skid-steer, IMU, ultrasonics, no lidar yet.
 # Based on nav2_bringup/params/nav2_params.yaml (Jazzy 1.3.x). Velocities respect the outline-speed rule
 # |v| + |w|*R <= 0.10 m/s (R ~ 0.35 m); the ESP32 enforces it again regardless.
+# Sensors: front LD19 lidar (/scan) + 8 ultrasonics (4 rear, 2 per side).
 # Velocity chain: controller -> cmd_vel_nav -> velocity_smoother -> cmd_vel_nav_smoothed -> twist_mux (+ teleop, lock)
 #                 -> cmd_vel_muxed -> collision_monitor -> cmd_vel -> esp32_bridge (real) / Gazebo (sim).
-# Without a lidar there is no map: map -> odom is a static identity and both costmaps are rolling windows fed by
-# the ultrasonics (RangeSensorLayer).
+# Without SLAM running, map -> odom is a static identity and both costmaps are rolling windows (lidar + ultrasonics);
+# with slam_toolbox (sim.launch.py slam:=true) the map frame comes from SLAM.
 
 bt_navigator:
   ros__parameters:
@@ -84,10 +85,25 @@ local_costmap:
       height: 4
       resolution: 0.05
       footprint: "[[0.26, 0.23], [0.26, -0.23], [-0.26, -0.23], [-0.26, 0.23]]"
-      plugins: ["range_layer", "inflation_layer"]
+      plugins: ["obstacle_layer", "range_layer", "inflation_layer"]
+      obstacle_layer:
+        plugin: "nav2_costmap_2d::ObstacleLayer"
+        enabled: True
+        observation_sources: scan
+        scan:
+          topic: /scan
+          data_type: "LaserScan"
+          clearing: True
+          marking: True
+          inf_is_valid: True
+          raytrace_max_range: 6.0
+          raytrace_min_range: 0.0
+          obstacle_max_range: 5.0
+          obstacle_min_range: 0.0
+          max_obstacle_height: 2.0
       range_layer:
         plugin: "nav2_costmap_2d::RangeSensorLayer"
-        topics: ["/range/FL", "/range/FR", "/range/RF", "/range/BR", "/range/BL", "/range/LF"]
+        topics: ["/range/BLC", "/range/BL", "/range/BR", "/range/BRC", "/range/RF", "/range/RB", "/range/LB", "/range/LF"]
         input_sensor_type: ALL
         clear_on_max_reading: true
         phi: 1.2
@@ -113,10 +129,25 @@ global_costmap:
       resolution: 0.05
       track_unknown_space: false
       footprint: "[[0.26, 0.23], [0.26, -0.23], [-0.26, -0.23], [-0.26, 0.23]]"
-      plugins: ["range_layer", "inflation_layer"]
+      plugins: ["obstacle_layer", "range_layer", "inflation_layer"]
+      obstacle_layer:
+        plugin: "nav2_costmap_2d::ObstacleLayer"
+        enabled: True
+        observation_sources: scan
+        scan:
+          topic: /scan
+          data_type: "LaserScan"
+          clearing: True
+          marking: True
+          inf_is_valid: True
+          raytrace_max_range: 6.0
+          raytrace_min_range: 0.0
+          obstacle_max_range: 5.0
+          obstacle_min_range: 0.0
+          max_obstacle_height: 2.0
       range_layer:
         plugin: "nav2_costmap_2d::RangeSensorLayer"
-        topics: ["/range/FL", "/range/FR", "/range/RF", "/range/BR", "/range/BL", "/range/LF"]
+        topics: ["/range/BLC", "/range/BL", "/range/BR", "/range/BRC", "/range/RF", "/range/RB", "/range/LB", "/range/LF"]
         input_sensor_type: ALL
         clear_on_max_reading: true
         phi: 1.2
@@ -192,6 +223,7 @@ collision_monitor:
     source_timeout: 1.0
     base_shift_correction: True
     stop_pub_timeout: 2.0
+    # Front: lidar only (the MCU cannot see ahead; a front bumper switch is its last resort there).
     # The ESP32 stops at 0.50 m net clearance and caps at 80 mm/s inside 0.80 m; the Pi acts a little earlier.
     polygons: ["StopZone", "SlowZone"]
     StopZone:
@@ -211,10 +243,13 @@ collision_monitor:
       visualize: True
       polygon_pub_topic: "polygon_slowdown"
       enabled: True
-    observation_sources: ["sonar_FL", "sonar_FR", "sonar_RF", "sonar_BR", "sonar_BL", "sonar_LF"]
-    sonar_FL: {type: "range", topic: "range/FL", obstacles_angle: 0.05, enabled: True}
-    sonar_FR: {type: "range", topic: "range/FR", obstacles_angle: 0.05, enabled: True}
-    sonar_RF: {type: "range", topic: "range/RF", obstacles_angle: 0.05, enabled: True}
-    sonar_BR: {type: "range", topic: "range/BR", obstacles_angle: 0.05, enabled: True}
+    observation_sources: ["scan", "sonar_BLC", "sonar_BL", "sonar_BR", "sonar_BRC", "sonar_RF", "sonar_RB", "sonar_LB", "sonar_LF"]
+    scan: {type: "scan", topic: "scan", min_height: 0.0, max_height: 1.0, enabled: True}
+    sonar_BLC: {type: "range", topic: "range/BLC", obstacles_angle: 0.05, enabled: True}
     sonar_BL: {type: "range", topic: "range/BL", obstacles_angle: 0.05, enabled: True}
+    sonar_BR: {type: "range", topic: "range/BR", obstacles_angle: 0.05, enabled: True}
+    sonar_BRC: {type: "range", topic: "range/BRC", obstacles_angle: 0.05, enabled: True}
+    sonar_RF: {type: "range", topic: "range/RF", obstacles_angle: 0.05, enabled: True}
+    sonar_RB: {type: "range", topic: "range/RB", obstacles_angle: 0.05, enabled: True}
+    sonar_LB: {type: "range", topic: "range/LB", obstacles_angle: 0.05, enabled: True}
     sonar_LF: {type: "range", topic: "range/LF", obstacles_angle: 0.05, enabled: True}
