@@ -16,14 +16,15 @@ _client = importlib.util.module_from_spec(_SPEC)
 _SPEC.loader.exec_module(_client)
 
 
-def build_config(python, url, token_file):
+def build_config(python, url, token_file, allow_hardware=False):
     """Resolve launch paths independently of the consumer's working directory."""
     _client.parse_url(url)
     python = Path(python).expanduser().resolve()
     token_file = Path(token_file).expanduser().resolve()
     return {"mcp_servers": {"robot-navigation": {
         "command": str(python),
-        "args": ["-I", "-B", str(_SCRIPT), "--url", url, "--token-file", str(token_file)],
+        "args": ["-I", "-B", str(_SCRIPT), "--url", url, "--token-file", str(token_file),
+                 *(["--allow-hardware"] if allow_hardware else [])],
     }}}
 
 
@@ -32,10 +33,12 @@ def main(argv=None):
     parser.add_argument("--python", required=True, type=Path, help="Path to the Python executable with the official MCP SDK.")
     parser.add_argument("--url", required=True, help="Trusted service origin: literal loopback HTTP or verified HTTPS.")
     parser.add_argument("--token-file", required=True, type=Path, help="Local assistant token file path, not its contents; need not exist yet.")
+    parser.add_argument("--allow-hardware", action="store_true",
+                        help="For the real robot's gateway (on the Pi). Still only state, proposals and software stop.")
     parser.add_argument("--output", type=Path, help="Create this new UTF-8 JSON file exclusively; default: stdout.")
     args = parser.parse_args(argv)
     try:
-        config = build_config(args.python, args.url, args.token_file)
+        config = build_config(args.python, args.url, args.token_file, args.allow_hardware)
         # ASCII escapes keep stdout valid JSON even on legacy Windows consoles.
         text = json.dumps(config, ensure_ascii=True, indent=2) + "\n"
         if args.output is None:

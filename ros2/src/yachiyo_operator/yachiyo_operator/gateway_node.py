@@ -41,7 +41,9 @@ RANGE_NAMES = ("BLC", "BL", "BR", "BRC", "RF", "RB", "LB", "LF")
 CM_ACTION = {0: "", 1: "停车", 2: "降速", 3: "接近限速", 4: "限速"}
 NAV_STATUS = {GoalStatus.STATUS_SUCCEEDED: "SUCCEEDED", GoalStatus.STATUS_ABORTED: "ABORTED",
               GoalStatus.STATUS_CANCELED: "CANCELED"}
-MCU_TEXT = {"OFFLINE": "下位机离线", "LOCKED": "锁定", "IDLE": "已清锁未启动", "ARMED": "等待车上启动按钮", "RUNNING": "运行"}
+GOAL_CLEARANCE_M = 0.35   # envelope radius: the car must fit at the goal whatever its final heading
+OCCUPIED = 65             # occupancy probability (%) treated as an obstacle, as map_server does
+MCU_TEXT = {"OFFLINE":"下位机离线", "LOCKED": "锁定", "IDLE": "已清锁未启动", "ARMED": "等待车上启动按钮", "RUNNING": "运行"}
 
 
 def yaw_of(q):
@@ -215,6 +217,33 @@ class OperatorGateway(Node):
                              "cells": base64.b64encode(cells).decode("ascii")})
             self.map_cache = view
             return view
+
+    def check_goal(self, x, y):
+        """None if the car fits at (x, y), else the reason. Map: no occupied cell within the envelope radius;
+        costmap (already inflated by Nav2): the goal cell is below the inscribed cost (99 of 100)."""
+        with self.data_lock:
+            g, source = self.grid, self.grid_source
+        if g is None:
+            return "地图尚未就绪"
+        info = g.info
+        res, w, h = info.resolution, info.width, info.height
+        oyaw = yaw_of(info.origin.orientation)
+        dx, dy = x - info.origin.position.x, y - info.origin.position.y
+        gx = dx * math.cos(oyaw) + dy * math.sin(oyaw)
+        gy = -dx * math.sin(oyaw) + dy * math.cos(oyaw)
+        col, row = math.floor(gx / res), math.floor(gy / res)
+        if not (0 <= col < w and 0 <= row < h):
+            return "目标在地图范围之外"
+        if g.data[row * w + col] < 0:
+            return "目标处是未探索区域"
+        if source == "costmap":
+            return "目标离障碍物太近" if g.data[row * w + col] >= 99 else None
+        reach = math.ceil(GOAL_CLEARANCE_M / res)
+        for r in range(max(0, row - reach), min(h, row + reach + 1)):
+            for c in range(max(0, col - reach), min(w, col + reach + 1)):
+                if (r - row) ** 2 + (c - col) ** 2 <= reach * reach and g.data[r * w + c] >= OCCUPIED:
+                    return f"目标 {GOAL_CLEARANCE_M:.2f} m 内有障碍物"
+        return None
 
     def _on_grid(self, m: OccupancyGrid, source):
         now = time.monotonic()

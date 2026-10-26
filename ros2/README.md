@@ -31,7 +31,11 @@ python3 tools/operator_acceptance.py
 
 验收脚本检查：传感器话题（含 /scan）、遥控开动、松手停车、锁停优先、无锁停心跳即停车、Nav2 到达目标、碰撞监控在方块前停车（前方靠激光雷达）、实际外廓速度 ≤ 0.10 m/s（行驶距离按仿真时间判断，不受主机负载影响）。2026-10-18：8/8 通过。建图：`sim.launch.py slam:=true`。
 
-`operator_acceptance.py`（纯 HTTP，像手机一样操作）检查：上电锁停、只读身份不能控制、未清锁不能启动、清锁 → 布防 → 车上按钮 → 运行、按住摇杆开动、松手停车、拒绝横移、网页目标经 Nav2 到达、停止续租即锁停、锁停不限流、手机配对令牌只交付一次、手机租约 0.5 s、手机启动必须滑动确认、撤销后的手机被拒。2026-10-18：19/19 通过。
+`operator_acceptance.py`（纯 HTTP，像手机一样操作）检查：上电锁停、只读身份不能控制、未清锁不能启动、清锁 → 布防 → 车上按钮 → 运行、按住摇杆开动、松手停车、拒绝横移、障碍物上的目标被拒、网页目标经 Nav2 到达、停止续租即锁停、锁停不限流、手机配对令牌只交付一次、手机租约 0.5 s、手机启动必须滑动确认、撤销后的手机被拒。脚本会等到网格出现（即 Nav2 已激活）才开始。2026-10-26：20/20 通过。
+
+语音助手 MCP 接网关：见 [docs/assistant-mcp.md](../docs/assistant-mcp.md)，联测 `tools/test_gateway_live.py` 2026-10-26 通过。
+
+**电脑上打不开 8766？** Windows 有时会把一段端口保留给 Hyper-V（`netsh interface ipv4 show excludedportrange protocol=tcp`，例如 8729–8828），这时 WSL 无法把 8766 转发到 Windows。换个端口启动：`sim.launch.py operator:=true operator_port:=18766`，浏览器开 `http://127.0.0.1:18766/`，验收脚本加 `OPERATOR_URL=http://127.0.0.1:18766`。树莓派不受影响。
 
 仿真令牌在 WSL 的 `~/.local/share/yachiyo_operator-sim/`（权限 600，不在日志中显示）；真车在 `~/.local/share/yachiyo_operator/`，首次启动自动生成。
 

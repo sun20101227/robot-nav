@@ -1,4 +1,4 @@
-"""Restricted simulation-only navigation MCP server (official SDK, stdio only).
+"""Restricted navigation MCP server (official SDK, stdio only); simulation unless --allow-hardware.
 
 Importing this module never reads credentials, opens a network connection or imports
 MCP. create_server(client) is available to SDK test clients; main() owns the CLI.
@@ -45,13 +45,14 @@ def create_server(client=None):
 
     client = client if client is not None else _client.NavigationClient()
     server = RestrictedFastMCP("robot-navigation", instructions=(
-        "Restricted simulation navigation. Exactly three tools: read state, propose a goal for human "
-        "adoption, and request software stop. Never claim proposals move a robot, never unlock/start, "
-        "and never claim a failed stop succeeded. No real hardware control."))
+        "Restricted navigation. Exactly three tools: read state, propose a goal for human adoption, and "
+        "request software stop. Never claim proposals move a robot, never unlock/start, and never claim a "
+        "failed stop succeeded. Starting always needs a person: adopt the goal, slide to start and press "
+        "the button on the robot. The software stop is not a physical emergency stop."))
 
     @server.tool(annotations=ToolAnnotations(readOnlyHint=True, destructiveHint=False, openWorldHint=False))
     def get_navigation_state() -> dict:
-        """Read validated simulation state; no movement or control permission is granted."""
+        """Read validated navigation state; no movement or control permission is granted."""
         return client.get_navigation_state()
 
     # Define annotations explicitly: local Annotated/Field names must be resolvable
@@ -66,7 +67,7 @@ def create_server(client=None):
 
     @server.tool(annotations=ToolAnnotations(destructiveHint=True, openWorldHint=False))
     def stop_navigation() -> dict:
-        """Request simulation software lock-stop. Failure means stop is NOT confirmed; not a physical e-stop."""
+        """Request software lock-stop. Failure means stop is NOT confirmed; not a physical e-stop."""
         return client.stop_navigation()
 
     return server
@@ -76,9 +77,11 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description="Restricted navigation MCP server; stdio only.")
     parser.add_argument("--url", default=_client.DEFAULT_URL, help="Trusted service origin (default: loopback port 8766).")
     parser.add_argument("--token-file", type=Path, default=_client.DEFAULT_TOKEN_FILE, help="Local assistant token file; never an inline token.")
+    parser.add_argument("--allow-hardware", action="store_true",
+                        help="Accept a real-robot gateway (contract v2). Still only state, proposals and software stop.")
     args = parser.parse_args(argv)
     try:
-        client = _client.NavigationClient(args.url, args.token_file)
+        client = _client.NavigationClient(args.url, args.token_file, args.allow_hardware)
         _client.load_token(args.token_file)
         server = create_server(client)
         server.run(transport="stdio")

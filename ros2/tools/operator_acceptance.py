@@ -1,8 +1,9 @@
 """End-to-end checks of the operator gateway against `ros2 launch yachiyo_bringup sim.launch.py operator:=true`.
 
-Run inside the ROS environment:  python3 operator_acceptance.py [data_dir]
+Run inside the ROS environment:  python3 operator_acceptance.py [data_dir]   (OPERATOR_URL for another port)
 Uses the simulation's own credential files (never printed). Talks HTTP only, like a phone.
 """
+import base64
 import json
 import math
 import os
@@ -11,7 +12,21 @@ import time
 import urllib.error
 import urllib.request
 
-BASE = "http://127.0.0.1:8766"
+BASE = os.environ.get("OPERATOR_URL", "http://127.0.0.1:8766")   # e.g. operator_port:=18766
+
+
+def blocked_point(m):
+    """Centre of a lethal cell (100) of the page's grid, or None. 255 = unknown in the page encoding."""
+    if "cells" not in m:
+        return None
+    cells, w, res = base64.b64decode(m["cells"]), m["width"], m["resolution"]
+    ox, oy, oyaw = m["origin"]
+    for i, v in enumerate(cells):
+        if v == 100:
+            gx, gy = (i % w + 0.5) * res, (i // w + 0.5) * res
+            return [round(ox + gx * math.cos(oyaw) - gy * math.sin(oyaw), 2),
+                    round(oy + gx * math.sin(oyaw) + gy * math.cos(oyaw), 2)]
+    return None
 
 
 def call(path, body=None, token=None):
@@ -65,15 +80,19 @@ def main():
     def nav():
         return call("/api/state", token=observer)[1]["nav"]
 
-    # Wait for the stack (Nav2 + TF + bridge stand-in).
+    # Wait for the stack: TF pose, bridge stand-in and a grid (the global costmap only publishes once Nav2 is active).
     t0 = time.monotonic()
-    while time.monotonic() - t0 < 90:
-        st, s = call("/api/state", token=observer)
-        if st == 200 and s["nav"]["pose"] and s["nav"]["mcu"]["fresh"]:
-            break
+    while time.monotonic() - t0 < 120:
+        try:
+            st, s = call("/api/state", token=observer)
+            if st == 200 and s["nav"]["pose"] and s["nav"]["mcu"]["fresh"] and s["nav"]["mapRevision"] > 0:
+                break
+        except urllib.error.URLError:
+            pass                                  # gateway not listening yet
         time.sleep(1)
     n = nav()
-    check("gateway up: pose and MCU state", n["pose"] is not None and n["mcu"]["fresh"], f"state={n['state']}")
+    check("gateway up: pose, MCU state and grid", n["pose"] is not None and n["mcu"]["fresh"] and n["mapRevision"] > 0,
+          f"state={n['state']} mapRevision={n['mapRevision']} (0 = Nav2 not active)")
     check("starts locked", n["state"] == "LOCKED" and n["operatorLock"])
     check("observer cannot take control", call("/api/lease", {"owner": "x"}, observer)[0] == 403)
 
@@ -100,6 +119,9 @@ def main():
     check("letting go stops it", drift < 0.05, f"drift {drift:.3f} m")
     st, s = c.do("manualDrive", 0.05, 0.0, 0.05)
     check("lateral command refused (skid-steer)", st == 422)
+    bp = blocked_point(call("/api/map", token=observer)[1])
+    st, s = c.do("selectTarget", bp) if bp else (None, {})
+    check("target inside an obstacle refused", st == 422, f"{bp} {s.get('error', '')}")
 
     # Navigation: 1 m ahead of the current heading.
     p = nav()["pose"]

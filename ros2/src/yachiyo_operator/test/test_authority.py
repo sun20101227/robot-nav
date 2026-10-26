@@ -18,6 +18,7 @@ class FakeRobot:
         self.nav = "IDLE"
         self.locked = True
         self.calls = []
+        self.blocked = {}              # (x, y) -> reason, stands in for the map clearance check
 
     def stop(self, reason):
         self.calls.append(("stop", reason)); self.locked = True; self.mcu = "LOCKED"; self.nav = "IDLE"
@@ -53,8 +54,14 @@ class FakeRobot:
         if self.nav == "NAVIGATING":
             self.nav = "CANCELED"
 
+    def check_goal(self, x, y):
+        return self.blocked.get((x, y))
+
     def snapshot(self):
-        return {"mcuState": self.mcu, "mcuText": "测试", "navState": self.nav, "pose": {"x": 0.0, "y": 0.0, "yaw": 0.0}}
+        state = ("LOCKED" if self.locked or self.mcu == "LOCKED" else self.mcu if self.mcu in ("IDLE", "ARMED")
+                 else "NAVIGATING" if self.nav == "NAVIGATING" else "RUNNING")
+        return {"state": state, "mcuState": self.mcu, "mcuText": "测试", "navState": self.nav,
+                "pose": {"x": 0.0, "y": 0.0, "yaw": 0.0}}
 
     def names(self):
         return [c[0] for c in self.calls]
@@ -227,6 +234,27 @@ class AuthorityTests(unittest.TestCase):
         self.assertNotIn("navigate", r.names())
         a.assistant_stop()
         self.assertIsNone(a.lease)
+        self.assertEqual(a.assistant_state()["state"], "LOCKED", "the assistant sees the overall lock, not navState")
+
+    def test_goals_need_room_for_the_car(self):
+        a, r, _ = make()
+        r.blocked[(3.0, 1.0)] = "0.35 m 内有障碍物"
+        st = a.assistant_state()
+        with self.assertRaises(AuthorityError) as e:
+            a.propose_goal({"bootId": st["bootId"], "configRevision": 0, "target": [3.0, 1.0]})
+        self.assertEqual(e.exception.status, 422)
+        self.assertIn("障碍物", str(e.exception))
+        s = Session(a, a.identify(C))
+        with self.assertRaises(AuthorityError):
+            s.do("selectTarget", [3.0, 1.0])
+        self.assertIsNone(a.target)
+        st = a.propose_goal({"bootId": st["bootId"], "configRevision": 0, "target": [2.0, 1.0]})
+        r.blocked[(2.0, 1.0)] = "未探索区域"     # the map changed before a person adopted it
+        with self.assertRaises(AuthorityError) as e:
+            s.do("acceptGoal", st["pendingGoal"]["id"])
+        self.assertEqual(e.exception.status, 409)
+        self.assertIsNone(a.target)
+        self.assertIsNone(a.pending_goal, "a stale proposal is dropped, not retried")
 
     def test_credentials_created_once_private(self):
         with tempfile.TemporaryDirectory() as d:

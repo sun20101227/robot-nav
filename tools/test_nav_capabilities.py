@@ -82,7 +82,7 @@ class CapabilityValidationTests(unittest.TestCase):
 
     def test_values_types_and_assistant_safety_contract(self):
         changes = {
-            "apiVersion": [1, True, None, "2.0", "0.1", "1", "1.0.0", "01.0", "1.01", "1.0\n", "1.-1"],
+            "apiVersion": [1, True, None, "3.0", "0.1", "1", "1.0.0", "01.0", "1.01", "1.0\n", "1.-1"],
             "mode": ["simulation", "hardware", None, []],
             "hardwareEnabled": [True, 0, None, "false"],
             "role": ["operator", "human", None, []],
@@ -106,8 +106,17 @@ class CapabilityValidationTests(unittest.TestCase):
                 with self.subTest(field=field, bad=bad), self.assertRaises(nav.NavigationError):
                     nav.validate_capabilities(value)
 
+    def test_hardware_needs_explicit_opt_in(self):
+        hardware = {**capabilities(), "apiVersion": "2.0", "mode": "hardware", "hardwareEnabled": True}
+        with self.assertRaises(nav.NavigationError):
+            nav.validate_capabilities(hardware)
+        self.assertEqual(nav.validate_capabilities(hardware, allow_hardware=True), hardware)
+        for mode, enabled in (("hardware", False), ("network-simulation", True), ("hardware", 1)):
+            with self.subTest(mode=mode, enabled=enabled), self.assertRaises(nav.NavigationError):
+                nav.validate_capabilities({**hardware, "mode": mode, "hardwareEnabled": enabled}, allow_hardware=True)
+
     def test_major_one_and_operation_order(self):
-        for version in ("1.0", "1.1", "1.123"):
+        for version in ("1.0", "1.1", "1.123", "2.0"):
             value = capabilities()
             value["apiVersion"] = version
             value["operations"].reverse()

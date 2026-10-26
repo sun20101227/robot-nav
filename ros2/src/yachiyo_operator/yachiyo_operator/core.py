@@ -329,6 +329,7 @@ class Authority:
                 p = _point(args[0])
                 if p is None:
                     raise AuthorityError(422, "目标应为两个有限坐标")
+                self._require_clear(p, 422)
                 self.target, self.target_yaw = p, (_num(args[1]) if len(args) == 2 else None)
                 self.message = "目标已选择；滑动启动后按车上启动按钮"
             elif action in ("plan", "start"):
@@ -382,6 +383,7 @@ class Authority:
                 if len(args) != 1 or g is None or args[0] != g.id:
                     raise AuthorityError(409, "目标提案已失效")
                 self.pending_goal = None
+                self._require_clear(g.target, 409)       # the map may have changed since the proposal
                 self.target, self.target_yaw = list(g.target), None
                 self.message = "已采纳助手提案；滑动启动后按车上启动按钮"
             elif action == "openPairing":
@@ -479,7 +481,7 @@ class Authority:
             self.check()
             s = self.robot.snapshot()
             return {"bootId": self.boot_id, "configRevision": 0, "simulationOnly": self.simulation,
-                    "hardwareEnabled": not self.simulation, "state": s.get("navState", "IDLE"), "reason": self.message,
+                    "hardwareEnabled": not self.simulation, "state": s.get("state", "LOCKED"), "reason": self.message,
                     "pose": s.get("pose"), "target": self.target, "pendingGoal": self._goal_view()}
 
     def propose_goal(self, body) -> dict:
@@ -491,6 +493,7 @@ class Authority:
             t = _point(body["target"])
             if t is None:
                 raise AuthorityError(422, "目标须为有限坐标")
+            self._require_clear(t, 422)
             self.pending_goal = PendingGoal(str(uuid.uuid4()), t, now + 30_000)
             self._log("goal-proposed", "收到助手目标提案，等待人工采纳；未授权运动")
         return self.assistant_state()
@@ -501,6 +504,12 @@ class Authority:
             self.lease = None
             self._stop("助手请求软件锁停；不是实体急停")
         return self.assistant_state()
+
+    def _require_clear(self, point, status):
+        """Every goal, picked on a page or proposed by the assistant, must leave room for the car on the map."""
+        problem = self.robot.check_goal(point[0], point[1])
+        if problem:
+            raise AuthorityError(status, f"目标不可用：{problem}")
 
     # ---------- views ----------
     def _goal_view(self):

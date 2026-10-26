@@ -58,6 +58,15 @@ class ConfigurationTests(unittest.TestCase):
         self.assertIn(b"stdio only", launch.stdout)
         self.assertFalse(self.token.exists())
 
+    def test_allow_hardware_is_explicit_and_passed_through(self):
+        result = self.run_cli("--allow-hardware")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        args = json.loads(result.stdout)["mcp_servers"]["robot-navigation"]["args"]
+        self.assertEqual(args[-1], "--allow-hardware")
+        launch = subprocess.run([sys.executable, *args, "--help"], cwd=self.root, capture_output=True, timeout=10)
+        self.assertEqual(launch.returncode, 0, launch.stderr)
+        self.assertNotIn("--allow-hardware", json.loads(self.run_cli().stdout)["mcp_servers"]["robot-navigation"]["args"])
+
     def test_relative_paths_are_resolved(self):
         relative_python = os.path.join("Python 环境", "python.exe")
         relative_token = os.path.join("凭证 目录", "assistant.token")

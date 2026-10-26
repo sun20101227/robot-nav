@@ -12,6 +12,9 @@ const drive = { vx: 0, w: 0, active: false };
 function setHtml(el, html) { if (el.dataset.html !== html) { el.dataset.html = html; el.innerHTML = html; } }
 function show(view) { $('pair').classList.toggle('hidden', view !== 'pair'); $('main').classList.toggle('hidden', view !== 'main'); }
 function message(text) { $('reason').textContent = text; }
+// A refusal (e.g. a target too close to an obstacle) stays readable for 4 s instead of being replaced by the next poll.
+let notice = '', noticeUntil = 0;
+function flash(text) { notice = text; noticeUntil = Date.now() + 4000; message(text); }
 
 // ---------- pairing ----------
 $('pair-submit').addEventListener('click', async () => {
@@ -45,7 +48,7 @@ function send(action, args = []) {
     state = data; render(); return data;
   };
   queue = queue.then(run, run);
-  return queue.catch(e => { message(e.message); if (e.status === 409 && /会话/.test(e.message)) dropLease(); throw e; });
+  return queue.catch(e => { flash(e.message); if (e.status === 409 && /会话/.test(e.message)) dropLease(); throw e; });
 }
 function dropLease() { lease = null; clearInterval(heartbeat); heartbeat = null; stopManual(); render(); }
 async function acquire() {
@@ -57,7 +60,7 @@ async function acquire() {
     // While the stick is held, manualDrive renews the lease itself.
     heartbeat = setInterval(() => { if (lease && !document.hidden && !manualTimer) send('heartbeat').catch(() => {}); }, Math.max(100, Math.floor(data.ttlMs / 3.3)));
     render();
-  } catch (e) { message(e.message); }
+  } catch (e) { flash(e.message); }
 }
 function release() {
   if (!lease) return;
@@ -72,12 +75,12 @@ document.addEventListener('visibilitychange', () => { if (document.hidden) relea
 window.addEventListener('pagehide', release);
 
 $('stop').addEventListener('click', async () => {
-  try { state = await api('/api/stop', { method: 'POST', token, body: {} }); dropLease(); render(); } catch (e) { message(e.message); }
+  try { state = await api('/api/stop', { method: 'POST', token, body: {} }); dropLease(); render(); } catch (e) { flash(e.message); }
 });
 $('clear').addEventListener('click', () => send('clearFaults').catch(() => {}));
 $('pause').addEventListener('click', () => send('pause').catch(() => {}));
 $('goal-accept').addEventListener('click', () => state?.pendingGoal && send('acceptGoal', [state.pendingGoal.id]).catch(() => {}));
-$('sim-press').addEventListener('click', () => api('/api/sim', { method: 'POST', token, body: { name: 'pressStart' } }).then(d => { state = d; render(); }, e => message(e.message)));
+$('sim-press').addEventListener('click', () => api('/api/sim', { method: 'POST', token, body: { name: 'pressStart' } }).then(d => { state = d; render(); }, e => flash(e.message)));
 
 // ---------- slide to start ----------
 (function slide() {
@@ -141,7 +144,7 @@ function render() {
   $('mode').textContent = state.mode === 'network-simulation' ? '· 仿真' : '· 实车';
   $('state').textContent = stateText(nav.state); $('state').className = `pill ${nav.state}`;
   $('lease').textContent = state.lease ? `控制者：${state.lease.owner}${holding ? '（本机）' : ''}` : '无人控制';
-  message(nav.reason);
+  message(Date.now() < noticeUntil ? notice : nav.reason);
   setHtml($('flags'), flagsHtml(nav));
   $('press').classList.toggle('hidden', !(nav.startPending && nav.mcuState === 'ARMED'));
   $('acquire').disabled = Boolean(state.lease); $('release').disabled = !holding;

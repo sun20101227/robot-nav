@@ -1,5 +1,8 @@
-"""Standard-library, simulation-only navigation HTTP client.
+"""Standard-library navigation HTTP client for the voice assistant.
 
+Speaks contract v1 (Node simulation service) and v2 (ROS 2 operator gateway, yachiyo_operator).
+Simulation only unless the caller passes allow_hardware=True; even then the assistant can only
+read state, propose a goal for human adoption and request a software lock-stop.
 Importing this module performs no credential or network I/O and needs no MCP SDK.
 Capability negotiation is explicit; it never delays an emergency software stop.
 """
@@ -28,7 +31,8 @@ TIMEOUT = 2.0
 MAX_RESPONSE = 256 * 1024
 MAX_SAFE_INTEGER = 9007199254740991
 COORDINATE_LIMIT = 1000
-STATES = frozenset(("IDLE", "READY", "RUNNING", "PAUSED", "ARRIVED", "LOCKED"))
+# v1 (Node service) and v2 (operator gateway: ARMED = waiting for the button on the car).
+STATES = frozenset(("IDLE", "READY", "RUNNING", "PAUSED", "ARRIVED", "LOCKED", "ARMED", "NAVIGATING", "MANUAL"))
 STATE_KEYS = frozenset(("bootId", "configRevision", "simulationOnly", "hardwareEnabled",
                         "state", "reason", "pose", "target", "pendingGoal"))
 CAPABILITY_KEYS = frozenset(("apiVersion", "mode", "hardwareEnabled", "role", "operations",
@@ -185,12 +189,22 @@ def decode_json(raw):
         raise NavigationError("Invalid bounded JSON response.") from None
 
 
-def validate_state(value):
+def _hardware_flag(simulation_only, hardware_enabled, allow_hardware):
+    """Simulation (True, False) always; the real robot (False, True) only when explicitly allowed."""
+    if simulation_only is True and hardware_enabled is False:
+        return False
+    if allow_hardware is True and simulation_only is False and hardware_enabled is True:
+        return True
+    raise NavigationError("Unknown or unsafe navigation state response.")
+
+
+def validate_state(value, allow_hardware=False):
     if (not exact(value, STATE_KEYS) or not valid_uuid(value["bootId"])
-            or not integer(value["configRevision"]) or value["simulationOnly"] is not True
-            or value["hardwareEnabled"] is not False or type(value["state"]) is not str
+            or not integer(value["configRevision"])
+            or type(value["state"]) is not str
             or value["state"] not in STATES or not valid_text(value["reason"], 4000)):
         raise NavigationError("Unknown or unsafe navigation state response.")
+    _hardware_flag(value["simulationOnly"], value["hardwareEnabled"], allow_hardware)
     pose = value["pose"]
     # null means "localisation unavailable" (the vehicle is then locked or cannot start).
     if pose is not None and (not exact(pose, ("x", "y", "yaw")) or not finite(pose["x"]) or not finite(pose["y"])
@@ -209,13 +223,15 @@ def validate_state(value):
     return value
 
 
-def validate_capabilities(value):
-    """Fail closed on unknown fields, roles, hardware or unsupported v1 contracts."""
+def validate_capabilities(value, allow_hardware=False):
+    """Fail closed on unknown fields, roles, unsupported contracts or hardware not explicitly allowed."""
     if (not exact(value, CAPABILITY_KEYS)
             or type(value["apiVersion"]) is not str
-            or re.fullmatch(r"1\.(?:0|[1-9][0-9]*)", value["apiVersion"]) is None
-            or value["mode"] != "network-simulation"
-            or value["hardwareEnabled"] is not False
+            or re.fullmatch(r"[12]\.(?:0|[1-9][0-9]*)", value["apiVersion"]) is None
+            or type(value["hardwareEnabled"]) is not bool
+            or (value["mode"], value["hardwareEnabled"]) not in (
+                (("network-simulation", False), ("hardware", True)) if allow_hardware is True
+                else (("network-simulation", False),))
             or value["role"] != "assistant"
             or value["requiresHumanApproval"] is not True):
         raise NavigationError("Unknown or unsafe navigation capabilities response.")
@@ -275,9 +291,10 @@ def _connect_socket(host, port, deadline):
 class NavigationClient:
     """Fixed endpoints; no proxy environment, redirects, retries or control lease."""
 
-    def __init__(self, url=DEFAULT_URL, token_file=DEFAULT_TOKEN_FILE):
+    def __init__(self, url=DEFAULT_URL, token_file=DEFAULT_TOKEN_FILE, allow_hardware=False):
         self._endpoint = parse_url(url)
         self._token_file = token_file
+        self._allow_hardware = allow_hardware is True
 
     def _request(self, method, path, payload=None):
         if (method, path) not in (("GET", "/api/capabilities"), ("GET", "/api/assistant/state"),
@@ -346,7 +363,9 @@ class NavigationClient:
             value = decode_json(raw)
             if token in json.dumps(value, ensure_ascii=True):
                 raise NavigationError("Unsafe navigation response.")
-            return validate_capabilities(value) if path == "/api/capabilities" else validate_state(value)
+            if path == "/api/capabilities":
+                return validate_capabilities(value, self._allow_hardware)
+            return validate_state(value, self._allow_hardware)
         except (OSError, http.client.HTTPException, ValueError, OverflowError):
             raise NavigationError("Navigation network, TLS verification or HTTP read failed; outcome is unconfirmed.") from None
         finally:
@@ -365,8 +384,12 @@ class NavigationClient:
         return self._request("GET", "/api/capabilities")
 
     def get_navigation_state(self):
+        state = self._request("GET", "/api/assistant/state")
+        if state["hardwareEnabled"]:
+            return {"status": "robot_state", "message": (
+                "Real robot state, read only. Reading it grants no movement or control."), "navigation": state}
         return {"status": "simulation_state", "message": "Simulation only; hardware is disabled.",
-                "navigation": self._request("GET", "/api/assistant/state")}
+                "navigation": state}
 
     def propose_navigation_goal(self, x, y):
         if not finite(x) or not finite(y):
@@ -378,15 +401,23 @@ class NavigationClient:
         if (state["bootId"] != before["bootId"] or state["configRevision"] != before["configRevision"]
                 or pending is None or pending["target"] != [x, y] or pending["remainingMs"] <= 0):
             raise NavigationError("Goal proposal was not confirmed; do not claim acceptance or motion.")
-        return {"status": "pending_human_approval", "message": (
-            "Goal proposal only: pending explicit human adoption in the navigation console. "
-            "This tool does not plan, unlock, start or resume navigation. Simulation only; hardware disabled."),
-                "navigation": state}
+        if state["hardwareEnabled"]:
+            message = ("Goal proposal only: a person must adopt it in the console, slide to start and press the "
+                       "start button on the robot. This tool does not plan, unlock, start or resume navigation.")
+        else:
+            message = ("Goal proposal only: pending explicit human adoption in the navigation console. "
+                       "This tool does not plan, unlock, start or resume navigation. Simulation only; hardware disabled.")
+        return {"status": "pending_human_approval", "message": message, "navigation": state}
 
     def stop_navigation(self):
         state = self._request("POST", "/api/assistant/stop", {})
         if state["state"] != "LOCKED":
             raise NavigationError("Software stop was not confirmed; do not claim that navigation stopped.")
+        if state["hardwareEnabled"]:
+            return {"status": "software_locked", "message": (
+                "The gateway confirmed software lock-stop (motion commands blocked, stop sent to the motor "
+                "controller). This is not a physical emergency stop; if the robot still moves, people nearby "
+                "must use the red emergency stop button."), "navigation": state}
         return {"status": "simulation_locked", "message": (
             "The simulation service confirmed software lock-stop. This is not a physical emergency stop "
             "or confirmation that real hardware has stopped; hardware is disabled."), "navigation": state}

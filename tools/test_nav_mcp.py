@@ -124,6 +124,24 @@ class ClientTests(Fixture):
         with self.assertRaisesRegex(nav.NavigationError, "not confirmed"):
             self.client.stop_navigation()
 
+    def test_real_robot_only_with_opt_in_and_honest_messages(self):
+        robot = {**state(), "simulationOnly": False, "hardwareEnabled": True}
+        self.server.responses = [{"value": robot}]
+        with self.assertRaises(nav.NavigationError):
+            self.client.stop_navigation()
+        client = nav.NavigationClient(f"http://127.0.0.1:{self.server.server_port}", self.token_file, allow_hardware=True)
+        self.server.responses = [{"value": robot}]
+        answer = client.stop_navigation()
+        self.assertEqual(answer["status"], "software_locked")
+        self.assertIn("not a physical emergency stop", answer["message"])
+        proposed = {**robot, "pendingGoal": pending()}
+        self.server.responses = [{"value": robot}, {"value": proposed}]
+        answer = client.propose_navigation_goal(2, 3)
+        self.assertEqual(answer["status"], "pending_human_approval")
+        self.assertIn("start button on the robot", answer["message"])
+        self.server.responses = [{"value": robot}]
+        self.assertEqual(client.get_navigation_state()["status"], "robot_state")
+
     def test_bad_coordinates_fail_before_io(self):
         for value in (True, "1", None, [], float("nan"), float("inf"), -1001, 1001, 10 ** 1000):
             with self.subTest(value=type(value)), self.assertRaises(nav.NavigationError):
@@ -301,6 +319,18 @@ class ValidationTests(unittest.TestCase):
         self.assertEqual(nav.validate_state(state()), state())
         unlocalised = {**state(), "pose": None}
         self.assertEqual(nav.validate_state(unlocalised), unlocalised)
+
+    def test_gateway_states_and_hardware_opt_in(self):
+        for name in ("ARMED", "NAVIGATING", "MANUAL"):
+            value = {**state(), "state": name}
+            self.assertEqual(nav.validate_state(value), value)
+        robot = {**state(), "simulationOnly": False, "hardwareEnabled": True}
+        with self.assertRaises(nav.NavigationError):
+            nav.validate_state(robot)
+        self.assertEqual(nav.validate_state(robot, allow_hardware=True), robot)
+        for sim, hw in ((False, False), (True, True), (0, True), (False, 1)):
+            with self.subTest(sim=sim, hw=hw), self.assertRaises(nav.NavigationError):
+                nav.validate_state({**state(), "simulationOnly": sim, "hardwareEnabled": hw}, allow_hardware=True)
 
     def test_json_rejects_duplicates_nonfinite_and_deep_nesting(self):
         for raw in (b'{"x":1,"x":2}', b'NaN', b'Infinity', b'1e9999', b'"\xff"', b'{}{}',

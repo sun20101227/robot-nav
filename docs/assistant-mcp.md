@@ -1,8 +1,26 @@
 # 语音助手导航接入（Open-LLM-VTuber MCP）
 
-本接入让 Open-LLM-VTuber 的大模型通过 MCP 工具**查询仿真状态、提交待人工采纳的目标、请求软件锁停**。仅限网络仿真，`hardwareEnabled` 恒为 false；助手不能清锁、启动、续租或直控电机。
+本接入让 Open-LLM-VTuber 的大模型通过 MCP 工具**查询状态、提交待人工采纳的目标、请求软件锁停**。助手不能清锁、启动、续租或直控电机。
 
-## 角色与接口
+两种服务端，同一套三个工具：
+
+| 服务端 | 契约 | 默认 |
+| --- | --- | --- |
+| 旧 Node 仿真服务（`web/dual-server.mjs`） | apiVersion 1.x，状态 IDLE/READY/RUNNING/PAUSED/ARRIVED/LOCKED | 仅仿真 |
+| **ROS 2 操作网关**（`ros2/src/yachiyo_operator`，见 [ros2/README.md](../ros2/README.md)） | apiVersion 2.x，状态另有 ARMED（等车上按钮）/NAVIGATING/MANUAL | 仿真；实车须显式 `--allow-hardware` |
+
+## 接入 ROS 2 操作网关（2026-10-26 实测）
+
+- 助手令牌：仿真在 WSL `~/.local/share/yachiyo_operator-sim/assistant.token`，实车在树莓派 `~/.local/share/yachiyo_operator/assistant.token`（首次启动自动生成，权限 600）。
+- 提案只把目标放进 30 秒单槽；人必须在页面“采纳” → 滑动启动 → **按车上启动按钮**，车才会走。
+- 所有目标（页面点选与助手提案）都要过地图净空检查：有 SLAM 地图时目标 0.35 m 内不能有障碍；只有代价地图时目标格代价须低于内切代价。不通过返回 422“目标不可用：…”。
+- 锁停：网关立即发布 operator_lock（twist_mux 最高优先级）、取消 Nav2 目标并请求下位机停止，再回报 `LOCKED`。这不是实体急停。
+- 实车（树莓派上的语音助手）：`nav_mcp.py --url http://127.0.0.1:8766 --token-file ~/.local/share/yachiyo_operator/assistant.token --allow-hardware`；配置生成器同样有 `--allow-hardware`。没有该开关时，客户端遇到 `hardwareEnabled: true` 一律拒绝。
+- 联测（不调用模型）：`python -I -B tools/test_gateway_live.py --url http://127.0.0.1:8766 --access-file <access.json> --token-file <assistant.token>`：真实 MCP stdio → 网关 → 障碍内提案被拒 → 有效提案 → 人工采纳/滑动/按钮 → 导航中 → 助手锁停（LOCKED、租约撤销、Nav2 目标取消）→ 未知工具被拒。2026-10-26 全部通过。
+
+## 旧 Node 仿真服务
+
+### 角色与接口
 
 助手使用独立凭据 `web/.dual-data/assistant.token`（服务首次启动自动生成，64位十六进制，必须与控制/节点凭据不同）。所有请求 `Authorization: Bearer <token>`；写请求另需 `Content-Type: application/json` 与 `X-Robot-Request: 1`。
 

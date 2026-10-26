@@ -26,6 +26,7 @@ def generate_launch_description():
     robot_description = ParameterValue(
         Command(["xacro ", os.path.join(description, "urdf", "yachiyo.urdf.xacro"), " sim:=true lidar:=", LaunchConfiguration("lidar")]),
         value_type=str)
+    port = LaunchConfiguration("operator_port")
     gz_args = PythonExpression(["'-r -v 2 ' + ('' if '", gui, "' == 'true' else '-s ') + '", world, "'"])
 
     return LaunchDescription([
@@ -42,6 +43,9 @@ def generate_launch_description():
         # heartbeat (tools/sim_acceptance.py sends one).
         DeclareLaunchArgument("operator", default_value="false"),
         DeclareLaunchArgument("operator_data", default_value="~/.local/share/yachiyo_operator-sim"),
+        # Windows sometimes reserves a port range covering 8766 (netsh ... show excludedportrange); WSL then
+        # cannot forward it and the page is unreachable from the PC. Pick a free port, e.g. operator_port:=18766.
+        DeclareLaunchArgument("operator_port", default_value="8766"),
         IncludeLaunchDescription(PythonLaunchDescriptionSource(gz_launch), launch_arguments={"gz_args": gz_args}.items()),
         Node(package="robot_state_publisher", executable="robot_state_publisher", output="screen",
              parameters=[{"robot_description": robot_description}, sim_time]),
@@ -54,7 +58,9 @@ def generate_launch_description():
         Node(package="yachiyo_base", executable="cmd_vel_unstamp", output="screen",
              parameters=[sim_time, {"emulate_mcu": ParameterValue(LaunchConfiguration("operator"), value_type=bool)}]),
         Node(package="yachiyo_operator", executable="operator_gateway", output="screen",
-             parameters=[sim_time, {"simulation": True, "data_dir": LaunchConfiguration("operator_data")}],
+             parameters=[sim_time, {"simulation": True, "data_dir": LaunchConfiguration("operator_data"),
+                                    "port": ParameterValue(port, value_type=int),
+                                    "allowed_hosts": PythonExpression(["'127.0.0.1:", port, ",localhost:", port, "'"])}],
              condition=IfCondition(LaunchConfiguration("operator"))),
         Node(package="robot_localization", executable="ekf_node", name="ekf_filter_node", output="screen",
              parameters=[os.path.join(bringup, "config", "ekf.yaml"), sim_time]),
