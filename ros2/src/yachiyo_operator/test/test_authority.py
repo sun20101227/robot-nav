@@ -5,7 +5,7 @@ import tempfile
 import unittest
 
 from yachiyo_operator.core import Authority, AuthorityError, Credentials
-from yachiyo_operator.http_api import Gateway
+from yachiyo_operator.http_api import Gateway, LocalHosts
 
 C, O, A = "c" * 64, "d" * 64, "e" * 64   # synthetic test tokens only
 
@@ -298,6 +298,25 @@ class HttpTests(unittest.TestCase):
         h.update(extra)
         status, ctype, out, _ = self.g.handle(method, path, h, lambda n: data[:n])
         return status, (json.loads(out) if ctype.startswith("application/json") else out)
+
+    def test_auto_hosts_are_own_names_and_addresses(self):
+        out = ("1: lo    inet 127.0.0.1/8 scope host lo\n"
+               "3: wlan0    inet 192.168.1.20/24 brd 192.168.1.255 scope global dynamic wlan0\n")
+        now = [0.0]
+        hosts = LocalHosts(8766, ["yachiyo.lan:8766"], run=lambda *a, **k: type("R", (), {"stdout": out})(),
+                           hostname=lambda: "yachiyo", clock=lambda: now[0])
+        self.assertEqual(hosts(), {"localhost:8766", "127.0.0.1:8766", "yachiyo:8766", "yachiyo.local:8766",
+                                   "192.168.1.20:8766", "yachiyo.lan:8766"})
+        out = out.replace("192.168.1.20", "192.168.1.33")         # DHCP renewed with a new address
+        now[0] = 5.0
+        self.assertIn("192.168.1.20:8766", hosts(), "cached for 10 s")
+        now[0] = 11.0
+        self.assertEqual({"192.168.1.33:8766"} & hosts(), {"192.168.1.33:8766"})
+        self.assertNotIn("192.168.1.20:8766", hosts())
+        gw = Gateway(self.a, self.web.name, hosts, lambda: {})
+        ok = gw.handle("GET", "/", {"host": "192.168.1.33:8766"}, lambda n: b"")[0]
+        bad = gw.handle("GET", "/", {"host": "evil.example:8766"}, lambda n: b"")[0]
+        self.assertEqual((ok, bad), (200, 403))
 
     def test_transport_rules(self):
         self.assertEqual(self.req("GET", "/")[0], 200)

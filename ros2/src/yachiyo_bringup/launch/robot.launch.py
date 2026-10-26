@@ -25,8 +25,9 @@ def generate_launch_description():
         DeclareLaunchArgument("port", default_value="/dev/esp32"),
         DeclareLaunchArgument("lidar_port", default_value="/dev/ld19"),
         DeclareLaunchArgument("nav", default_value="true"),
-        # Host:port values phones may use to open the page (add the Pi's address at deployment).
-        DeclareLaunchArgument("operator_hosts", default_value="yachiyo.local:8766,127.0.0.1:8766,localhost:8766"),
+        # Host:port values phones may use to open the page. "auto" = the Pi's own name, name.local and current IPv4
+        # addresses (DHCP changes are picked up); add e.g. a router DNS name as "auto,yachiyo.lan:8766".
+        DeclareLaunchArgument("operator_hosts", default_value="auto"),
         Node(package="robot_state_publisher", executable="robot_state_publisher", output="screen",
              parameters=[{"robot_description": robot_description}]),
         Node(package="yachiyo_base", executable="esp32_bridge", output="screen",

@@ -1,0 +1,12 @@
+# Stable names for the robot's serial devices (installed to /etc/udev/rules.d/ by install_pi.sh).
+#
+#   /dev/esp32  ESP32-S3 on its native USB port (Espressif USB-Serial/JTAG, 303a:1001), shows up as ttyACM*.
+#               Plug the board's "USB" connector, not the "UART" one: that one is a CP210x like the lidar's.
+#   /dev/ld19   LD19 lidar on its CP2102 USB-UART adapter (10c4:ea60), shows up as ttyUSB*.
+#
+# Two devices with the same chip: pin them by serial number instead, e.g.
+#   udevadm info -a -n /dev/ttyUSB0 | grep '{serial}'   ->  ATTRS{serial}=="0001"
+# ModemManager must not probe these ports (it sends AT commands to new serial devices).
+
+SUBSYSTEM=="tty", ATTRS{idVendor}=="303a", ATTRS{idProduct}=="1001", SYMLINK+="esp32", MODE="0660", GROUP="dialout", ENV{ID_MM_DEVICE_IGNORE}="1"
+SUBSYSTEM=="tty", ATTRS{idVendor}=="10c4", ATTRS{idProduct}=="ea60", SYMLINK+="ld19", MODE="0660", GROUP="dialout", ENV{ID_MM_DEVICE_IGNORE}="1"

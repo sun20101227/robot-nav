@@ -7,7 +7,10 @@ fixed allow-list served with a strict CSP. Tokens never appear in logs.
 import json
 import os
 import re
+import socket
+import subprocess
 import threading
+import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Callable, Iterable, Optional
 
@@ -23,12 +26,44 @@ JSON_TYPE = re.compile(r"^application/json(\s*;.*)?$", re.IGNORECASE)
 RATE = {"controller": 40, "remote": 40, "observer": 10, "assistant": 6}
 
 
+class LocalHosts:
+    """Host values for "auto": this machine's own names and IPv4 addresses, with the gateway's port.
+
+    Own interface addresses and its own (mDNS) name cannot be rebound by a foreign DNS name, so they keep the point
+    of the Host check while the Pi's DHCP address needs no configuration. Re-read every 10 s.
+    """
+
+    def __init__(self, port: int, extra: Iterable[str] = (), run=subprocess.run, hostname=socket.gethostname,
+                 clock=time.monotonic):
+        self.port, self.extra = port, set(extra)
+        self.run, self.hostname, self.clock = run, hostname, clock
+        self.cached, self.until = set(), -1.0
+
+    def addresses(self):
+        try:
+            out = self.run(["ip", "-4", "-o", "addr", "show"], capture_output=True, text=True, timeout=2).stdout
+        except (OSError, subprocess.SubprocessError):
+            return set()
+        # "2: wlan0    inet 192.168.1.20/24 brd ... scope global dynamic wlan0"
+        return set(re.findall(r"\binet (\d{1,3}(?:\.\d{1,3}){3})/", out))
+
+    def __call__(self):
+        now = self.clock()
+        if now >= self.until:
+            name = self.hostname().split(".")[0]
+            names = {"localhost", "127.0.0.1", name, f"{name}.local"} | self.addresses()
+            self.cached = {f"{n}:{self.port}" for n in names if n} | self.extra
+            self.until = now + 10.0
+        return self.cached
+
+
 class Gateway:
-    def __init__(self, authority: Authority, web_dir: str, allowed_hosts: Iterable[str],
+    def __init__(self, authority: Authority, web_dir: str, allowed_hosts,
                  map_view: Callable[[], dict], sim_control: Optional[Callable[[str, dict], None]] = None):
         self.authority = authority
         self.web_dir = web_dir
-        self.allowed_hosts = set(allowed_hosts)
+        # A fixed list, or a callable such as LocalHosts that returns the current set.
+        self.allowed_hosts = allowed_hosts if callable(allowed_hosts) else set(allowed_hosts)
         self.map_view = map_view
         self.sim_control = sim_control
         self.server: Optional[ThreadingHTTPServer] = None
@@ -38,7 +73,8 @@ class Gateway:
         """Returns (status, content_type, body_bytes, cache_control)."""
         try:
             host = headers.get("host") or ""
-            if host not in self.allowed_hosts:
+            allowed = self.allowed_hosts() if callable(self.allowed_hosts) else self.allowed_hosts
+            if host not in allowed:
                 return self._error(403, "Host不允许")
             origin = headers.get("origin")
             if (origin is not None and origin != f"http://{host}") or headers.get("sec-fetch-site") == "cross-site":

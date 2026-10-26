@@ -35,7 +35,7 @@ from std_srvs.srv import Trigger
 import tf2_ros
 
 from .core import Authority, Credentials
-from .http_api import Gateway
+from .http_api import Gateway, LocalHosts
 
 RANGE_NAMES = ("BLC", "BL", "BR", "BRC", "RF", "RB", "LB", "LF")
 CM_ACTION = {0: "", 1: "停车", 2: "降速", 3: "接近限速", 4: "限速"}
@@ -56,8 +56,11 @@ class OperatorGateway(Node):
         self.simulation = bool(self.declare_parameter("simulation", False).value)
         bind = self.declare_parameter("bind", "127.0.0.1").value
         port = int(self.declare_parameter("port", 8766).value)
-        # Comma-separated host:port values the pages may be opened with (the Host header is checked).
+        # Comma-separated host:port values the pages may be opened with (the Host header is checked). "auto" adds this
+        # machine's own name, name.local and IPv4 addresses on the gateway's port (the Pi on DHCP needs no setup).
         hosts = [h.strip() for h in self.declare_parameter("allowed_hosts", "127.0.0.1:8766,localhost:8766").value.split(",") if h.strip()]
+        if "auto" in hosts:
+            hosts = LocalHosts(port, [h for h in hosts if h != "auto"])
         data_dir = os.path.expanduser(self.declare_parameter("data_dir", "~/.local/share/yachiyo_operator").value)
         web_dir = self.declare_parameter("web_dir", "").value or os.path.join(get_package_share_directory("yachiyo_operator"), "web")
         self.bridge = self.declare_parameter("bridge", "esp32_bridge").value
