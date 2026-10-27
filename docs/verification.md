@@ -48,6 +48,14 @@
 | 真实浏览器 E2E（Playwright/Chromium） | 打开页面、令牌配对、申请控制、锁停、`display.html` 全部正常；无 pageerror / console 错误 |
 | 6 位手机配对 UI | 车上屏开放配对 → 手机（移动视口）提交 6 位码 → 车上屏允许 → 手机进入实车页面并显示锁停；无 pageerror。实体手机/触摸屏未测 |
 
+### A2 Gazebo 仿真尝试（部分通过，板子失联）
+
+- 在板上构建了独立的 `yachiyo-sim:jazzy`（3.42 GB，含 `ros-jazzy-ros-gz`），未改动真车镜像。
+- Ogre2 在 `/dev/dri` + `LIBGL_ALWAYS_SOFTWARE=1` 下崩溃；改为不传 `/dev/dri`、纯 software/llvmpipe + `--headless-rendering` 后 Gazebo 可运行，Nav2 全部 active。
+- `sim_acceptance.py` 必须用 `operator:=false`（测试自己发锁心跳）；用 `operator:=true` 时网关默认 LOCKED，会锁住遥控/Nav2（首轮 5/8 即此原因）。
+- `operator:=false` 重跑已通过 **6/8**：传感器、遥控 0.22 m、松手停车、锁停优先、无心跳停车、Nav2 到位（status=4，误差 0.10 m，23 s）。在碰撞监控测试阶段 SSH 断开，板子随后完全失联（约 5 分钟未恢复）。
+- 结论：**A2 未完成**；最后的碰撞监控/外廓速度两项未取得输出。该板在软件渲染 Gazebo 下高负载失联，不适合跑仿真；应在 PC/WSL 上跑 A2。板子需人工断电重启（机器人服务已 enable，恢复后会自动拉起；sim 容器是 `--rm`，不会自启）。
+
 ### 固件与助手
 
 | 检查 | 结果 |

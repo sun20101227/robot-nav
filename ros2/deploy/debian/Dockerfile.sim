@@ -1,0 +1,16 @@
+# Gazebo simulation image for the PC/edge simulation acceptance (ros2 launch ... sim.launch.py).
+# Kept separate from the car image: Gazebo/RViz/vendor packages are not needed on the robot.
+#   docker build -f ros2/deploy/debian/Dockerfile.sim -t yachiyo-sim:jazzy .
+#   docker run --rm --network host --ipc host -e ROS_DOMAIN_ID=43 \
+#     yachiyo-sim:jazzy ros2 launch yachiyo_bringup sim.launch.py gui:=false operator:=true operator_port:=18766
+FROM yachiyo-robot:jazzy
+
+ENV DEBIAN_FRONTEND=noninteractive
+
+# hadolint ignore=DL3008
+RUN apt-get update && apt-get install -y --no-install-recommends \
+      ros-jazzy-ros-gz \
+    && rm -rf /var/lib/apt/lists/*
+
+# Do not force software rendering here: OGRE2 selects an EGL device and aborts when LIBGL_ALWAYS_SOFTWARE is set.
+# On a headless board pass -e LIBGL_ALWAYS_SOFTWARE=1 only when using the OGRE1 engine (render_engine:=ogre).

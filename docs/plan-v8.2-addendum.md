@@ -52,4 +52,6 @@ operator_gateway --10 Hz /operator_lock--> twist_mux
 - `serial_acceptance.py` **14/14**：清锁→布防→按钮→运行、驱动到轮子、EKF 位移、超速限幅、拔插新会话锁定。
 - `NAV=true` + 假 ESP32：`controller_server`/`planner_server`/`bt_navigator` active。
 - 固件：协议向量 6/6、C++ 原生 32 组、`pio run -e esp32s3` 成功（RAM 5.8% / Flash 7.9%）。
-- 未完成：真实 ESP32/LD19/电机、真实导航、2 小时续航、手机配对 UI、Gazebo 仿真回归、v8.2 PDF。
+- 浏览器端：令牌配对、6 位手机配对、申请控制、锁停、只读大屏已用 Playwright/Chromium 实测。
+- Gazebo A2：已尝试，`sim_acceptance.py` 6/8；板上软件渲染高负载后失联，最后两项未取得输出。**A2 应在 PC/WSL 跑，勿在板上跑 Gazebo。**
+- 未完成：真实 ESP32/LD19/电机、真实导航、2 小时续航、实体手机/触摸屏。
