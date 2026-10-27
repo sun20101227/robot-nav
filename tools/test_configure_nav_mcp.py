@@ -48,7 +48,7 @@ class ConfigurationTests(unittest.TestCase):
         self.assertEqual(set(config["mcp_servers"]), {"robot-navigation"})
         server = config["mcp_servers"]["robot-navigation"]
         self.assertEqual(set(server), {"command", "args"})
-        self.assertEqual(server["command"], str(Path(sys.executable).resolve()))
+        self.assertEqual(server["command"], str(Path(sys.executable).absolute()))
         self.assertEqual(server["args"], ["-I", "-B", str(self.project / "tools" / "nav_mcp.py"),
                                          "--url", "http://127.0.0.1:8766", "--token-file", str(self.token)])
         # --help loads the real entry point in -I mode, without needing the SDK.
@@ -74,9 +74,22 @@ class ConfigurationTests(unittest.TestCase):
         result = self.run_cli(args=args)
         self.assertEqual(result.returncode, 0, result.stderr)
         server = json.loads(result.stdout)["mcp_servers"]["robot-navigation"]
-        self.assertEqual(server["command"], str((self.root / relative_python).resolve()))
+        self.assertEqual(server["command"], str((self.root / relative_python).absolute()))
         self.assertEqual(server["args"][-1], str((self.root / relative_token).resolve()))
         self.assertEqual(server["args"][2], str(self.project / "tools" / "nav_mcp.py"))
+
+    def test_venv_python_symlink_is_preserved(self):
+        link = self.root / ("python-link.exe" if os.name == "nt" else "python-link")
+        try:
+            link.symlink_to(Path(sys.executable))
+        except (OSError, NotImplementedError):
+            self.skipTest("cannot create symlinks here")
+        args = ["--python", str(link), "--url", "http://127.0.0.1:8766", "--token-file", str(self.token)]
+        result = self.run_cli(args=args)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        command = json.loads(result.stdout)["mcp_servers"]["robot-navigation"]["command"]
+        self.assertEqual(command, str(link.absolute()))
+        self.assertNotEqual(command, str(Path(sys.executable).resolve()))
 
     def test_generation_never_reads_token_or_connects(self):
         self.token.write_text("a" * 64, encoding="ascii")

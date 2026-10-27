@@ -1,0 +1,23 @@
+[Unit]
+Description=Yachiyo rosbag2 recording in Docker (one run per robot start, oldest runs deleted first)
+After=yachiyo-robot.service docker.service
+Requires=docker.service
+# Starts and stops together with the robot stack; a recording failure never stops the robot.
+PartOf=yachiyo-robot.service
+
+[Service]
+Type=exec
+User=root
+EnvironmentFile=/etc/yachiyo/robot.env
+ExecStart=/opt/yachiyo/run_bag_container.sh
+ExecStop=-/usr/bin/docker stop --signal SIGTERM ${YACHIYO_BAG_CONTAINER}
+Restart=on-failure
+RestartSec=15
+# SIGTERM closes the bag cleanly (metadata.yaml written); the recorder runs as a background job and ignores SIGINT.
+KillSignal=SIGTERM
+TimeoutStopSec=45
+Nice=10
+IOSchedulingClass=idle
+
+[Install]
+WantedBy=yachiyo-robot.service

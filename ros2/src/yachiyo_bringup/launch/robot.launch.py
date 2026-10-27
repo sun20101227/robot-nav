@@ -7,7 +7,7 @@ import os
 
 from ament_index_python.packages import get_package_share_directory
 from launch import LaunchDescription
-from launch.actions import DeclareLaunchArgument, IncludeLaunchDescription
+from launch.actions import DeclareLaunchArgument, IncludeLaunchDescription, OpaqueFunction
 from launch.conditions import IfCondition
 from launch.launch_description_sources import PythonLaunchDescriptionSource
 from launch.substitutions import Command, LaunchConfiguration
@@ -20,6 +20,16 @@ def generate_launch_description():
     description = get_package_share_directory("yachiyo_description")
     robot_description = ParameterValue(
         Command(["xacro ", os.path.join(description, "urdf", "yachiyo.urdf.xacro"), " sim:=false lidar:=true"]), value_type=str)
+
+    def twist_mux(context):
+        # Full stack: mux -> collision monitor -> bridge. Manual-only (nav:=false): no collision monitor, so the mux
+        # must feed the bridge directly or the joystick would have no path to the wheels.
+        nav = context.launch_configurations.get("nav", "true").strip().lower() in ("1", "true", "yes", "on")
+        out = "cmd_vel_muxed" if nav else "cmd_vel"
+        return [Node(package="twist_mux", executable="twist_mux", output="screen",
+                     parameters=[os.path.join(bringup, "config", "twist_mux.yaml")],
+                     remappings=[("cmd_vel_out", out)])]
+
     return LaunchDescription([
         # udev alias created at deployment (N6); the ESP32-S3's native USB shows up as /dev/ttyACM*.
         DeclareLaunchArgument("port", default_value="/dev/esp32"),
@@ -39,8 +49,7 @@ def generate_launch_description():
              parameters=[os.path.join(bringup, "config", "ekf.yaml")]),
         Node(package="tf2_ros", executable="static_transform_publisher", name="map_to_odom",
              arguments=["--frame-id", "map", "--child-frame-id", "odom"]),
-        Node(package="twist_mux", executable="twist_mux", output="screen",
-             parameters=[os.path.join(bringup, "config", "twist_mux.yaml")], remappings=[("cmd_vel_out", "cmd_vel_muxed")]),
+        OpaqueFunction(function=twist_mux),
         IncludeLaunchDescription(PythonLaunchDescriptionSource(os.path.join(bringup, "launch", "nav.launch.py")),
                                  condition=IfCondition(LaunchConfiguration("nav"))),
         # Phone / on-board screen / assistant entry point; also the operator_lock heartbeat twist_mux requires.

@@ -1,4 +1,6 @@
-# Android 离线原型：SIMULATION · 仅仿真
+# Android 离线原型：SIMULATION · 仅仿真（历史）
+
+> 2026-10-27 起主控改为 Debian 12/13，本文 Android 内容仅作历史/备选记录；真车栈见 [Debian 部署说明](debian-orangepi5plus.md)。
 
 ## 2026-10-13 网页集成更新
 

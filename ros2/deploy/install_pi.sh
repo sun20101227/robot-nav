@@ -26,11 +26,11 @@ step() { echo "== $*"; }
 if [ -z "$ROOT" ]; then
   [ "$(id -u)" = 0 ] || die "run as root (sudo)"
   . /etc/os-release
-  [ "$VERSION_CODENAME" = noble ] || die "Ubuntu 24.04 (noble) expected, found $VERSION_CODENAME"
+  [ "$VERSION_CODENAME" = noble ] || die "Ubuntu 24.04 (noble) expected, found $VERSION_CODENAME; on Debian (Orange Pi 5 Plus) use ros2/deploy/install_debian.sh instead"
   [ -f /opt/ros/jazzy/setup.bash ] || die "ROS 2 Jazzy missing: run ros2/tools/setup_jazzy.sh --no-sim first"
   id "$USER_NAME" >/dev/null 2>&1 || die "user $USER_NAME does not exist"
 fi
-HOME_DIR="$(getent passwd "$USER_NAME" | cut -d: -f6 || true)"
+HOME_DIR="$(getent passwd "$USER_NAME" 2>/dev/null | cut -d: -f6 || true)"
 HOME_DIR="${HOME_DIR:-/home/$USER_NAME}"
 
 step "udev aliases /dev/esp32 and /dev/ld19"

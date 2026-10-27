@@ -1,5 +1,73 @@
 # 本轮验证记录
 
+## 2026-10-27 Debian / 香橙派 5 Plus 部署适配
+
+环境：Windows 开发机（Node v26.8.1，Python 3.13.7，Git Bash）＋ **实体香橙派 5 Plus**（Debian 12 bookworm，aarch64，内核 6.1.43-rockchip-rk3588，31 GiB RAM，10.168.1.113）。
+
+### 静态与单元检查
+
+| 检查 | 结果 |
+| --- | --- |
+| `bash -n` 全部部署脚本（含 `ros2/deploy/debian/*.sh`） | 通过 |
+| `bash ros2/deploy/test_deploy.sh`（文件落位、重复安装保留 robot.env、录制保留策略） | 通过，0 failure |
+| `node --test web/tests/*.test.mjs` | 74/74 通过（与适配前一致） |
+| `python -m pytest ros2/src/yachiyo_base/test ros2/src/yachiyo_operator/test` | 29/29 通过 |
+| Dockerfile `COPY` 源存在性、`FROM ros:jazzy-ros-base` | 通过（`test_deploy.sh`） |
+| `ros:jazzy-ros-base` 官方 manifest 架构 | 含 `arm64`（Docker Hub registry 查询） |
+| 21 个 `ros-jazzy-*` 包在 `noble/main/binary-arm64` | 21/21 存在（packages.ros.org 索引） |
+| Ubuntu noble arm64 依赖包 | `python3-serial`、`iproute2`、`curl` 存在；`python3-colcon-common-extensions` 在 ROS 源中存在 |
+| Dockerfile 依赖瘦身 | 不再安装 `navigation2`/`nav2-bringup`/`slam_toolbox` 元包，避免 Gazebo/RViz/Qt 依赖；镜像 1.31 GB |
+| `setup.py build`（4 个 ROS 包） | 4/4 通过 |
+| `xacro sim:=false lidar:=true` | 通过，17 links / 16 joints / 0 gz-sim 插件 |
+| `nav2_params.yaml` 等 5 个 YAML | 5/5 可解析 |
+| `compileall` 全部 ROS Python 源 | 通过 |
+| `hadolint` Dockerfile | 0 告警（DL3008 已按镜像滚动策略忽略） |
+| `shellcheck -x` 新增部署脚本 | 0 告警 |
+
+### 实体香橙派执行结果
+
+| 检查 | 结果 |
+| --- | --- |
+| `install_debian.sh --user orangepi --no-build` | 通过；udev、`/etc/yachiyo/robot.env`、两个 systemd 服务落位并 enable |
+| `docker build -f ros2/deploy/debian/Dockerfile .` | **通过**；arm64 镜像 `yachiyo-robot:jazzy` 1.31 GB |
+| `ros:jazzy-ros-base` 基础镜像拉取 | 通过（896 MB，经 `docker.1panel.live` 镜像源；直连 Docker Hub 被 DNS/网络阻断） |
+| apt 源 | `packages.ros.org` 走 HTTP、`ports.ubuntu.com` arm64 均可用 |
+| `/opt/yachiyo/check_debian.sh` | **0 failure**；仅 `/dev/esp32`、`/dev/ld19` 未插入的 WARN |
+| systemd | `yachiyo-robot`、`yachiyo-bag` 均 active 且 enabled |
+| ROS 节点 | 21 个在线（Nav2 各服务器、EKF、esp32_bridge、ld19、operator_gateway、rosbag2_recorder 等） |
+| `/operator_lock` | `data: true`（10 Hz 心跳存在） |
+| 操作网关 HTTP | `GET /` = 200；`/api/capabilities` 返回 `mode=hardware`、`role=controller` |
+| 令牌 | `access.json`、`assistant.token` 权限 600，位于 Docker 卷 |
+| rosbag2 | `yachiyo-bag` 运行并创建 `~/bags/run-20261027-020110` |
+| 假 ESP32（pty）串口链路 | 桥接打开 `/dev/fake-esp32`，`/odom` 正常发布；协议 v2 状态帧/命令往返正常 |
+| 网关控制流程 | 租约 → `clearFaults` = IDLE → `startManual` = ARMED → 模拟车上按钮 = RUNNING → 模拟拔插 = 新会话 LOCKED（sessions 1→2） |
+| 官方 `serial_acceptance.py`（容器内） | **14/14 通过**：驱动到轮子 39 帧/313 ticks、页面位移 0.15 m、超速限到 100 mm/s、拔插后保持锁定 |
+| 恢复真车配置后 | `ESP32_PORT=/dev/esp32`、`NAV=true`，两个服务重启 active，`check_debian.sh` 仍 0 failure |
+| 整机重启 | `systemctl reboot` 后 **25 s SSH 恢复**；`yachiyo-robot`/`yachiyo-bag` 自动 active；约 1 min 后 `check_debian.sh` 0 failure。首次在容器刚起 1 s 时检查会误报网页/心跳，已在脚本中加入最多 60 s 等待 |
+| 完整 Nav2 栈（`NAV=true` + 假 ESP32） | `controller_server` / `planner_server` / `bt_navigator` 均 **active [3]**；`/odometry/filtered`、`/range/*` 正常发布；说明有里程计后 Nav2 能真正激活 |
+| 真实浏览器 E2E（Playwright/Chromium） | 打开页面、令牌配对、申请控制、锁停、`display.html` 全部正常；无 pageerror / console 错误 |
+| 6 位手机配对 UI | 车上屏开放配对 → 手机（移动视口）提交 6 位码 → 车上屏允许 → 手机进入实车页面并显示锁停；无 pageerror。实体手机/触摸屏未测 |
+
+### 固件与助手
+
+| 检查 | 结果 |
+| --- | --- |
+| `firmware/esp32/tests/check_vectors.py`（板上） | **6/6 通过**（协议 v2 独立向量） |
+| `firmware/esp32/tests/run_native.py`（板上 g++ 12.2） | **32 组原生 assert 通过**（C++11 `-Werror -pedantic`） |
+| PlatformIO `esp32s3` 编译 | **通过**（Windows，PlatformIO 6.2.0，`espressif32@6.9.0`）：`firmware.bin` 生成，1:03，RAM 5.8%（18896 B）、Flash 7.9%（265205 B）。板上因 xtensa toolchain 镜像 404/断连未能下载，属网络问题 |
+| `tools/configure_nav_mcp.py` | 修复 venv `bin/python` 被 `resolve()` 成系统解释器的问题；生成配置指向 venv，10 项单测通过 |
+| 真实 MCP stdio（板上） | 通过：列出三工具，`get_navigation_state` 返回 `hardwareEnabled: true`、`state: LOCKED` |
+
+**未验证**：实体 ESP32/LD19 串口（板子上未插入）、电机、真实导航、手机配对 UI、断电重启自动恢复、2 小时续航。重启测试未执行，以免中断板上其它服务。
+
+**测试备注**：用 `ros2 service call` 逐条调用桥接服务时，`ros2` 客户端进程的启动抖动曾让假 ESP32 的 250 ms 看门狗超时锁定；改用操作网关的常驻控制流程后状态机全部通过。这说明超时保护本身有效，也说明车上应由网关而不是临时 CLI 来驱动。
+
+**同步修复的 bug**：`serial_acceptance.py` 首轮 12/14，两项失败的原因是 `nav:=false` 手动模式下 `twist_mux` 仍把输出发到 `cmd_vel_muxed`，而碰撞监控节点只在 Nav2 启动时才存在，桥接订阅的 `/cmd_vel` 收不到遥控。`robot.launch.py` 已改为按 `nav` 选择输出话题：完整栈 `cmd_vel_muxed`，手动模式直接 `cmd_vel`。修复后 14/14。
+
+**本轮修复的跨平台问题**：Windows `core.autocrlf=true` 检出的 `record_bag.sh` 带 CRLF，COPY 进镜像后 shebang 变成 `bash\r`，容器以 127 退出。已新增 `.gitattributes`（`*.sh`/`*.service`/`*.env`/`Dockerfile` 强制 LF）并把相关脚本转为 LF。
+
+**瘦身**：`nav2_bringup`/`navigation2` 元包和 `slam_toolbox` 会拉入 Gazebo、RViz、Qt、ffmpeg 等 2–3 GB 依赖；真车镜像改为逐个安装 Nav2 服务器后，apt 包数量和构建时间大幅下降。
+
 ## 2026-10-16 助手接入复核（项目迁至 C:\Users\ronfu\Desktop\机器人）
 
 环境：Windows，Node v22.23.1，Python 3.11（`py -3.11`；本机 `python` 为应用商店占位符），Java 21，无 C++ 编译器。

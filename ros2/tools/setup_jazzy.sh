@@ -9,6 +9,11 @@ SIM=1
 export DEBIAN_FRONTEND=noninteractive
 
 . /etc/os-release
+if [ "${ID:-}" = "debian" ] && { [ "$VERSION_CODENAME" = "bookworm" ] || [ "$VERSION_CODENAME" = "trixie" ]; }; then
+  echo "Debian detected: this script installs native ROS 2 Jazzy, which Debian does not package." >&2
+  echo "Use the Docker deployment instead: sudo bash ros2/deploy/install_debian.sh --user robot --start" >&2
+  exit 2
+fi
 if [ "$VERSION_CODENAME" != "noble" ]; then
   echo "Ubuntu 24.04 (noble) required, found $VERSION_CODENAME" >&2; exit 2
 fi

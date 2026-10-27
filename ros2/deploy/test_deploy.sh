@@ -3,11 +3,12 @@
 # Staged install (--root), unit files (systemd-analyze verify), udev rules (udevadm verify), bag retention.
 set -uo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
+REPO="$(dirname "$(dirname "$HERE")")"
 T="$(mktemp -d)"; trap 'rm -rf "$T"' EXIT
 fails=0
 check() { if eval "$2"; then echo "PASS $1"; else echo "FAIL $1"; fails=$((fails + 1)); fi; }
 
-for f in "$HERE"/*.sh; do bash -n "$f" || fails=$((fails + 1)); done
+for f in "$HERE"/*.sh "$HERE"/debian/*.sh; do bash -n "$f" || fails=$((fails + 1)); done
 check "scripts parse" "[ $fails -eq 0 ]"
 
 bash "$HERE/install_pi.sh" --root "$T/stage" --user "$(id -un)" >/dev/null
@@ -18,6 +19,30 @@ check "staged install puts every file in place" \
 echo "# changed by hand" >> "$T/stage/etc/yachiyo/robot.env"
 bash "$HERE/install_pi.sh" --root "$T/stage" >/dev/null
 check "a second install keeps the edited robot.env" "grep -q 'changed by hand' $T/stage/etc/yachiyo/robot.env"
+
+# --- Debian / Orange Pi 5 Plus (container) kit ---
+bash "$HERE/install_debian.sh" --root "$T/debian-stage" --user "$(id -un)" --no-build >/dev/null
+check "Debian staged install puts every host file in place" \
+  "[ -x $T/debian-stage/opt/yachiyo/run_robot_container.sh ] && [ -x $T/debian-stage/opt/yachiyo/run_bag_container.sh ] \
+   && [ -x $T/debian-stage/opt/yachiyo/check_debian.sh ] && [ -x $T/debian-stage/opt/yachiyo/record_bag.sh ] \
+   && [ -f $T/debian-stage/etc/udev/rules.d/99-yachiyo-serial.rules ] \
+   && [ -f $T/debian-stage/etc/yachiyo/robot.env ] \
+   && [ -f $T/debian-stage/etc/systemd/system/yachiyo-robot.service ] \
+   && grep -q '^YACHIYO_IMAGE=yachiyo-robot:jazzy$' $T/debian-stage/etc/yachiyo/robot.env"
+echo "# changed by hand" >> "$T/debian-stage/etc/yachiyo/robot.env"
+bash "$HERE/install_debian.sh" --root "$T/debian-stage" --no-build >/dev/null
+check "a second Debian install keeps the edited robot.env" "grep -q 'changed by hand' $T/debian-stage/etc/yachiyo/robot.env"
+
+# The Debian units ExecStart=/usr/bin/docker, so systemd-analyze verify is only meaningful on the board with Docker
+# installed; the staging check above covers paths and file modes here.
+
+# Static checks of the image definition (the image itself cannot be built without Docker).
+check "Dockerfile uses the official Jazzy base" "grep -q '^FROM ros:jazzy-ros-base' '$HERE/debian/Dockerfile'"
+missing=0
+while read -r _ src _; do
+  [ -e "$REPO/$src" ] || { echo "missing COPY source: $src"; missing=1; }
+done < <(awk '$1 == "COPY" {print}' "$HERE/debian/Dockerfile")
+check "every Dockerfile COPY source exists" "[ $missing -eq 0 ]"
 
 mkdir -p "$T/units"
 for u in yachiyo-robot yachiyo-bag; do

@@ -1,6 +1,8 @@
 # ROS 2 / Nav2 工作区（移动版八千代 · 四驱验证底盘）
 
-规划依据：`docs/移动版八千代-整合规划-v8.pdf`（v8.1）。ROS 2 Jazzy（Ubuntu 24.04）。
+规划依据：`docs/移动版八千代-整合规划-v8.pdf`（v8.1）。ROS 2 Jazzy。
+
+主控已改为 **香橙派 5 Plus / Debian 12/13（arm64）**：Debian 不提供 Jazzy 二进制包，真车栈运行在官方 `ros:jazzy` arm64 容器里，见 [Debian 部署说明](../docs/debian-orangepi5plus.md)。原有 Ubuntu 24.04 / 树莓派路径（`install_pi.sh`）仍保留。
 
 ## 功能包
 
@@ -12,6 +14,26 @@
 | `yachiyo_bringup` | `sim.launch.py`（Gazebo + 全套）、`robot.launch.py`（真车）、`nav.launch.py`（Nav2）；Nav2 / EKF / twist_mux / 桥接参数；室内测试场景。 |
 
 速度链：Nav2 控制器 → 速度平滑 → twist_mux（锁停 100 > 手机遥控 50 > 导航 10；锁停话题是操作网关的 10 Hz 心跳，0.5 s 收不到即视为锁停）→ 碰撞监控（激光雷达 + 超声，0.55 m 停车 / 0.85 m 降速）→ /cmd_vel → esp32_bridge（或仿真适配）→ ESP32（最终否决）。全链路使用 TwistStamped。
+
+`nav:=false` 手动模式没有碰撞监控节点，因此 `robot.launch.py` 会把 twist_mux 输出直接接到 `/cmd_vel`；完整栈仍走 `cmd_vel_muxed`。否则手机摇杆在手动模式下到不了桥接。
+
+## 真车：香橙派 5 Plus / Debian（容器）
+
+Debian 12/13 没有 ROS 2 Jazzy 包，部署脚本用 Docker 运行官方 arm64 Jazzy 镜像；宿主机只安装 Docker、udev 规则和 systemd 服务。
+
+```bash
+# 在香橙派的仓库根目录，Debian 12 bookworm / Debian 13 trixie
+sudo bash ros2/deploy/install_debian.sh --user robot --start
+bash /opt/yachiyo/check_debian.sh
+journalctl -u yachiyo-robot -f
+```
+
+- 镜像：`ros2/deploy/debian/Dockerfile`（`ros:jazzy-ros-base` + Nav2 各服务器/EKF/twist_mux + 本仓库源码；不含 Gazebo/RViz/slam_toolbox，仿真留在 PC 侧）。
+- 服务：`yachiyo-robot.service`（host network/IPC，挂载 `/dev`，只放行串口主设备号）、`yachiyo-bag.service`。
+- 配置：`/etc/yachiyo/robot.env`（首次安装生成，不覆盖）。
+- 离线：在 arm64 机器上 `docker buildx build --platform linux/arm64 ... --load`，`docker save` 后在板上 `--offline-image` 导入。
+- 串口别名仍是 `/dev/esp32`、`/dev/ld19`；拔插后容器内可见，无需重启。
+- 2026-10-27 已在实体香橙派 5 Plus（Debian 12 bookworm / aarch64）跑通：镜像构建、两个服务、网关页面/API、21 个 ROS 节点与 `/operator_lock` 心跳；串口/电机未接入。验收清单见 [docs/debian-orangepi5plus.md](../docs/debian-orangepi5plus.md)。
 
 ## 电脑上的仿真（WSL2 发行版 `robotnav-ros`）
 
@@ -44,5 +66,5 @@ python3 tools/operator_acceptance.py
 - 不运行 SLAM 时：map 与 odom 重合（静态变换），两个代价地图都是滚动窗口，由激光雷达与超声填充。
 - Gazebo 传感器必须写 gz_frame_id，否则数据坐标系不在 TF 中，Nav2 会拒收（碰撞监控随之停车）。
 - 超声“量程内无回波”发布最大量程（4.0 m）；真车上无效读数发布 NaN，碰撞监控会因此停车（失效安全）。
-- 真车树莓派：同一脚本加 `--no-sim`（不装 Gazebo）；`robot.launch.py`（默认串口 `/dev/esp32`、激光雷达 `/dev/ld19`，由部署时的 udev 规则建立）。操作网关监听 0.0.0.0:8766，手机用的地址要加进 `operator_hosts`（例如 `operator_hosts:=192.168.1.20:8766,yachiyo.local:8766`）。
+- 真车（Ubuntu 24.04，如树莓派/开发机）：同一脚本加 `--no-sim`（不装 Gazebo）；`robot.launch.py`（默认串口 `/dev/esp32`、激光雷达 `/dev/ld19`，由部署时的 udev 规则建立）。操作网关监听 0.0.0.0:8766，手机用的地址要加进 `operator_hosts`（例如 `operator_hosts:=192.168.1.20:8766,yachiyo.local:8766`）。Debian/香橙派改用上面的容器部署。
 - 真车必须运行操作网关：它是 twist_mux 锁停话题的心跳来源，网关不在时底盘不会动。
