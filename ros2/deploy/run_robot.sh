@@ -15,4 +15,5 @@ export ROS_DOMAIN_ID="${ROS_DOMAIN_ID:-42}"
 ARGS=(conn_type:="${RM_CONN:-rndis}" lidar_port:="${LIDAR_PORT:-/dev/ld19}" nav:="${NAV:-true}"
       operator_hosts:="${OPERATOR_HOSTS:-auto}")
 [ -n "${RM_SN:-}" ] && ARGS+=(sn:="${RM_SN}")
+[ -n "${RM_IP:-}" ] && ARGS+=(robot_ip:="${RM_IP}")
 exec ros2 launch yachiyo_bringup robot.launch.py "${ARGS[@]}"

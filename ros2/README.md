@@ -34,6 +34,7 @@ journalctl -u yachiyo-robot -f
 - 配置：`/etc/yachiyo/robot.env`（首次安装生成，不覆盖）。新增：
   - `RM_CONN=rndis`（默认，USB）/ `ap`（EP Wi-Fi 直连）/ `sta`（组网）
   - `RM_SN=`（可选，多台 EP 时指定序列号）
+  - `RM_IP=`（可选，`sta` 模式固定 EP IP，跳过 UDP 45678 广播发现）
 - 串口别名只剩 `/dev/ld19`；EP 是 RNDIS 网卡（`usb0`，`192.168.42.x`），不是串口。
 - 2026-10-27 已在实体香橙派上跑通旧的串口链路（14/14）；EP 实机链路待接车验证。
 
@@ -72,5 +73,7 @@ PYTHONPATH=/repo/ros2/tools/fake_robomaster \
 - **没有 ESP32 的 8 路超声**：`nav2_params.yaml` 的 `range_layer` 与碰撞监控的 8 个 range 源已删除，碰撞监控只用 `/scan`。EP 的 4 路 ToF（`sensor.sub_distance`）留作后续，映射后再加回。
 - 足迹先按 EP 车体 0.32 × 0.24 m 占位；车体、屏幕/雷达外伸实测后更新 `nav2_params.yaml` 与 `gateway_node.py` 的 `lengthM/widthM`。
 - 横移暂未启用：Nav2 反非全向配置、smoother y=0、网关拒绝横移，驱动 `y` 恒 0。
+- `robomaster_base` 还发布 `/range/RF|RB|LF|LB`（EP 的 4 路 ToF，单位 m）和 `/battery_state`；ToF 默认**没有**接入碰撞监控/代价地图，实车确认方向映射后再在 `nav2_params.yaml` 里启用。
+- 标定参数在 `robot.launch.py`：`invert_vx`、`invert_wz`（EP 轴与 ROS 相反时）、`odom_vx_scale`、`odom_vy_scale`、`odom_wz_scale`（里程计尺度）。
 - 真车必须运行操作网关：它是 twist_mux 锁停话题的心跳来源，网关不在时底盘不会动。
 - 真车（Ubuntu 24.04，如树莓派/开发机）：`setup_jazzy.sh --no-sim` + `deploy/install_pi.sh`；`operator_hosts` 要包含手机用的地址。

@@ -57,14 +57,57 @@ class _Chassis:
                 self._cb["imu"](0.0, 0.0, 0.0, 0.0, 0.0, z)
 
 
+class _Sensor:
+    """Distance sensor: four ToF values in millimetres."""
+
+    def __init__(self):
+        self._cb = None
+        threading.Thread(target=self._emit, daemon=True).start()
+
+    def sub_distance(self, freq=5, callback=None, *args, **kw):
+        self._cb = callback
+
+    def unsub_distance(self):
+        self._cb = None
+
+    def _emit(self):
+        while True:
+            time.sleep(0.2)
+            if self._cb:
+                self._cb([1000, 1200, 1400, 1600])
+
+
+class _Battery:
+    def __init__(self):
+        self._cb = None
+        threading.Thread(target=self._emit, daemon=True).start()
+
+    def sub_battery_info(self, freq=1, callback=None, *args, **kw):
+        self._cb = callback
+
+    def unsub_battery_info(self):
+        self._cb = None
+
+    def _emit(self):
+        while True:
+            time.sleep(1.0)
+            if self._cb:
+                self._cb(87)
+
+
 class Robot:
     def __init__(self, report="/tmp/fake-rm.json"):
         self.chassis = _Chassis(report)
+        self.sensor = _Sensor()
+        self.battery = _Battery()
         self.initialized = False
 
     def initialize(self, conn_type="rndis", proto_type="udp", sn=None):
         self.initialized = True
         return True
+
+    def get_version(self):
+        return "fake-0.0.0"
 
     def close(self):
         self.initialized = False

@@ -36,6 +36,8 @@ def generate_launch_description():
         # RoboMaster EP link: rndis = USB (192.168.42.x), ap = EP Wi-Fi (192.168.2.x), sta = router network.
         DeclareLaunchArgument("conn_type", default_value="rndis"),
         DeclareLaunchArgument("sn", default_value=""),
+        # Optional fixed robot address for sta mode; skips the UDP discovery broadcast.
+        DeclareLaunchArgument("robot_ip", default_value=""),
         # Host:port values phones may use to open the page. "auto" = the Pi's own name, name.local and current IPv4
         # addresses (DHCP changes are picked up); add e.g. a router DNS name as "auto,yachiyo.lan:8766".
         DeclareLaunchArgument("operator_hosts", default_value="auto"),
@@ -45,6 +47,8 @@ def generate_launch_description():
         Node(package="yachiyo_base", executable="robomaster_base", name="base", output="screen",
              parameters=[{"conn_type": LaunchConfiguration("conn_type"),
                           "sn": LaunchConfiguration("sn"),
+                          "robot_ip": LaunchConfiguration("robot_ip"),
+                          "tof_names": "RF,RB,LF,LB",
                           "envelope_radius_m": 0.35,
                           "max_speed_mps": 0.10,
                           "max_yaw_radps": 0.30}]),

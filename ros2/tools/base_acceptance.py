@@ -15,10 +15,11 @@ import time
 
 import rclpy
 from rclpy.node import Node
-from rclpy.qos import QoSProfile, ReliabilityPolicy
+from rclpy.qos import QoSProfile, ReliabilityPolicy, qos_profile_sensor_data
 from geometry_msgs.msg import TwistStamped
 from nav_msgs.msg import Odometry
 from diagnostic_msgs.msg import DiagnosticArray
+from sensor_msgs.msg import BatteryState, Range
 from std_srvs.srv import Trigger
 
 DOMAIN = os.environ.get("BASE_TEST_DOMAIN", "99")
@@ -45,9 +46,13 @@ class Probe(Node):
         super().__init__("base_probe")
         self.state = None
         self.odom = None
+        self.tof = None
+        self.bat = None
         self.create_subscription(DiagnosticArray, "diagnostics", self._diag, 10)
         qos = QoSProfile(depth=5, reliability=ReliabilityPolicy.RELIABLE)
         self.create_subscription(Odometry, "odom", self._odom, qos)
+        self.create_subscription(Range, "range/RF", lambda m: setattr(self, "tof", m), qos_profile_sensor_data)
+        self.create_subscription(BatteryState, "battery_state", lambda m: setattr(self, "bat", m), 10)
         self.cmd = self.create_publisher(TwistStamped, "cmd_vel", 10)
         self._srv = {n: self.create_client(Trigger, f"base/{n}") for n in ("clear", "arm", "stop", "press_start")}
 
@@ -114,6 +119,9 @@ def main():
         spd = report()["speed"]
         check("command reaches the EP", abs(spd[0]) > 0.001 and abs(spd[2]) > 0.1, str(spd))
         check("odometry published", p.odom is not None)
+        check("EP ToF on range/RF", p.tof is not None and p.tof.range > 0.1, f"range={getattr(p.tof, 'range', None)}")
+        check("battery on /battery_state", p.bat is not None and p.bat.percentage > 0.0,
+              f"pct={getattr(p.bat, 'percentage', None)}")
         if p.odom is not None:
             vx = p.odom.twist.twist.linear.x
             check("odometry carries forward speed", vx > 0.001, f"vx={vx:.3f} x={p.odom.pose.pose.position.x:.3f} y={p.odom.pose.pose.position.y:.3f}")

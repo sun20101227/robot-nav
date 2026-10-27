@@ -16,11 +16,12 @@ from rclpy.node import Node
 from rclpy.qos import qos_profile_sensor_data
 from geometry_msgs.msg import TwistStamped
 from nav_msgs.msg import Odometry
-from sensor_msgs.msg import Imu
+from sensor_msgs.msg import BatteryState, Imu, Range
 from diagnostic_msgs.msg import DiagnosticArray, DiagnosticStatus, KeyValue
 from std_srvs.srv import Trigger
 
 from .rm_safety import SafetyState, TEXT, RUNNING
+from .rm_util import calibrate, tof_m
 
 
 def _clamp(v, lo, hi):
@@ -38,10 +39,12 @@ def _wrap_deg(d):
 class EpLink:
     """Owns the RoboMaster SDK connection in a background thread and caches the last telemetry."""
 
-    def __init__(self, log, conn_type, sn):
+    def __init__(self, log, conn_type, sn, ip="", tof=True):
         self._log = log
         self.conn_type = conn_type
         self.sn = sn or None
+        self.ip = ip or None
+        self.tof_enabled = tof
         self._lock = threading.Lock()
         self._robot = None
         self._chassis = None
@@ -51,6 +54,11 @@ class EpLink:
         self._pos = (0.0, 0.0, 0.0)
         self._atti = (0.0, 0.0, 0.0)
         self._imu = (0.0,) * 6
+        self._tof = [0] * 4
+        self._last_tof = 0.0
+        self._bat = -1.0
+        self._last_bat = 0.0
+        self._version = ""
         self._stop = False
         self._logged_error = False
         self._thread = threading.Thread(target=self._run, name="ep-link", daemon=True)
@@ -72,11 +80,31 @@ class EpLink:
             self._imu = (ax, ay, az, gx, gy, gz)
             self._last_data = time.monotonic()
 
+    def _on_tof(self, distance):
+        try:
+            values = [int(v) for v in distance][:4]
+        except (TypeError, ValueError):
+            return
+        if len(values) != 4:
+            return
+        with self._lock:
+            self._tof = values
+            self._last_tof = time.monotonic()
+
+    def _on_battery(self, percent):
+        with self._lock:
+            self._bat = float(percent)
+            self._last_bat = time.monotonic()
+
     def _run(self):
         while not self._stop:
             try:
                 from robomaster import robot as rm_robot
                 from robomaster import conn as rm_conn
+                from robomaster import config as rm_config
+                if self.ip:
+                    # STA discovery (UDP 45678) can be blocked on some networks; a fixed IP skips it.
+                    rm_config.ROBOT_IP_STR = self.ip
                 r = rm_robot.Robot()
                 # The SDK compares conn_type with `is`; a ROS parameter string is a different object, so map it
                 # to the SDK's own constants or every branch falls through (proxy_addr unbound).
@@ -88,11 +116,19 @@ class EpLink:
                 r.chassis.sub_position(cs=0, freq=20, callback=self._on_pos)
                 r.chassis.sub_attitude(freq=20, callback=self._on_atti)
                 r.chassis.sub_imu(freq=20, callback=self._on_imu)
+                if self.tof_enabled:
+                    r.sensor.sub_distance(freq=10, callback=self._on_tof)
+                r.battery.sub_battery_info(freq=1, callback=self._on_battery)
+                try:
+                    version = r.get_version()
+                except Exception:
+                    version = ""
                 with self._lock:
                     self._robot, self._chassis = r, r.chassis
                     self._connected, self._error, self._last_data = True, "", time.monotonic()
                     self._logged_error = False
-                self._log.info(f"RoboMaster EP 已连接（{self.conn_type}）")
+                    self._version = version
+                self._log.info(f"RoboMaster EP 已连接（{self.conn_type}，固件 {version or '未知'}）")
                 while not self._stop:
                     with self._lock:
                         age = time.monotonic() - self._last_data
@@ -129,6 +165,18 @@ class EpLink:
     def snapshot(self):
         with self._lock:
             return self._pos, self._atti, self._imu
+
+    def tof(self):
+        with self._lock:
+            return list(self._tof), time.monotonic() - self._last_tof
+
+    def battery(self):
+        with self._lock:
+            return self._bat, time.monotonic() - self._last_bat
+
+    def version(self):
+        with self._lock:
+            return self._version
 
     def alive(self, max_age=0.5):
         with self._lock:
@@ -171,19 +219,34 @@ class RmBase(Node):
         rate = float(self.declare_parameter("rate_hz", 20.0).value)
         conn = str(self.declare_parameter("conn_type", "rndis").value)
         sn = str(self.declare_parameter("sn", "").value)
+        self.robot_ip = str(self.declare_parameter("robot_ip", "").value)
+        self.tof_names = [s.strip() for s in str(self.declare_parameter("tof_names", "RF,RB,LF,LB").value).split(",") if s.strip()][:4]
+        self.tof_fov = float(self.declare_parameter("tof_fov_rad", 0.10).value)
+        self.tof_min = float(self.declare_parameter("tof_min_m", 0.02).value)
+        self.tof_max = float(self.declare_parameter("tof_max_m", 4.0).value)
+        # Calibration: flip if the EP's axes run opposite to ROS; scale the published twist.
+        self.invert_vx = bool(self.declare_parameter("invert_vx", False).value)
+        self.invert_wz = bool(self.declare_parameter("invert_wz", False).value)
+        self.odom_vx_scale = float(self.declare_parameter("odom_vx_scale", 1.0).value)
+        self.odom_vy_scale = float(self.declare_parameter("odom_vy_scale", 1.0).value)
+        self.odom_wz_scale = float(self.declare_parameter("odom_wz_scale", 1.0).value)
 
         self.conn_type = conn
         self.safety = SafetyState()
-        self.link = EpLink(self.get_logger(), conn, sn)
+        self.link = EpLink(self.get_logger(), conn, sn, self.robot_ip, bool(self.tof_names))
         self._cmd = (0.0, 0.0, -10.0)
         self._cmd_lock = threading.Lock()
         self._vel_ref = None
         self._twist = (0.0, 0.0, 0.0)
         self._wz = 0.0
         self._last_zero = -10.0
+        self._last_bat_pub = -10.0
+        self._last_range_pub = -10.0
 
         self.odom_pub = self.create_publisher(Odometry, "odom", 10)
         self.imu_pub = self.create_publisher(Imu, "imu/data", qos_profile_sensor_data)
+        self.tof_pubs = {n: self.create_publisher(Range, f"range/{n}", qos_profile_sensor_data) for n in self.tof_names}
+        self.bat_pub = self.create_publisher(BatteryState, "battery_state", 10)
         self.diag_pub = self.create_publisher(DiagnosticArray, "diagnostics", 10)
         self.create_subscription(TwistStamped, "cmd_vel", self._on_cmd, 10)
         self.create_service(Trigger, "~/clear", self._srv_clear)
@@ -235,6 +298,10 @@ class RmBase(Node):
                 vx, wz, t = self._cmd
             if time.monotonic() - t > self.cmd_timeout:
                 vx, wz = 0.0, 0.0
+            if self.invert_vx:
+                vx = -vx
+            if self.invert_wz:
+                wz = -wz
             vx = _clamp(vx, -self.max_speed, self.max_speed)
             wz = _clamp(wz, -self.max_yaw, self.max_yaw)
             envelope = abs(vx) + abs(wz) * self.radius
@@ -251,6 +318,8 @@ class RmBase(Node):
 
         self._publish_odom()
         self._publish_imu()
+        self._publish_ranges()
+        self._publish_battery()
 
     # ---------- outputs ----------
     def _publish_odom(self):
@@ -272,7 +341,9 @@ class RmBase(Node):
                            (-dx * s + dy * c) / dt,
                            math.radians(_wrap_deg(yaw_deg - lyaw_deg)) / dt)
             self._vel_ref = (x, y, yaw, yaw_deg, now)
-        vx, vy, wz = self._twist
+        vx, vy, wz = calibrate(self._twist[0], self._twist[1], self._twist[2],
+                               self.invert_vx, self.invert_wz,
+                               self.odom_vx_scale, self.odom_vy_scale, self.odom_wz_scale)
         self._wz = wz
 
         m = Odometry()
@@ -317,8 +388,47 @@ class RmBase(Node):
         m.linear_acceleration_covariance[0] = -1.0    # not used by the EKF
         self.imu_pub.publish(m)
 
+    def _publish_ranges(self):
+        if not self.tof_pubs:
+            return
+        now = time.monotonic()
+        if now - self._last_range_pub < 0.1:      # 10 Hz is enough for a range sensor
+            return
+        self._last_range_pub = now
+        if not self.link.alive(1.0):
+            return
+        values, age = self.link.tof()
+        stale = age > 0.5
+        for i, name in enumerate(self.tof_names):
+            raw = values[i] if i < len(values) else 0
+            d = tof_m(raw, self.tof_min, self.tof_max, stale)   # invalid must not read as clear space
+            m = Range()
+            m.header.stamp = self.get_clock().now().to_msg()
+            m.header.frame_id = f"range_{name}"
+            m.radiation_type = Range.INFRARED
+            m.field_of_view = self.tof_fov
+            m.min_range = self.tof_min
+            m.max_range = self.tof_max
+            m.range = d
+            self.tof_pubs[name].publish(m)
+
+    def _publish_battery(self):
+        now = time.monotonic()
+        if now - self._last_bat_pub < 1.0:
+            return
+        self._last_bat_pub = now
+        percent, age = self.link.battery()
+        m = BatteryState()
+        m.header.stamp = self.get_clock().now().to_msg()
+        m.present = True
+        m.percentage = percent / 100.0 if age < 5.0 and percent >= 0.0 else float("nan")
+        m.power_supply_status = BatteryState.POWER_SUPPLY_STATUS_UNKNOWN
+        self.bat_pub.publish(m)
+
     def _publish_diag(self):
         connected, error, age = self.link.status()
+        bat, bat_age = self.link.battery()
+        tof, tof_age = self.link.tof()
         st = DiagnosticStatus()
         st.name = self.get_name()                 # the operator gateway matches this exact string ("base")
         st.hardware_id = self.conn_type
@@ -335,6 +445,10 @@ class RmBase(Node):
             KeyValue(key="connected", value=str(connected)),
             KeyValue(key="link_error", value=error),
             KeyValue(key="telemetry_age_s", value=f"{age:.2f}"),
+            KeyValue(key="battery_percent", value=f"{bat:.0f}" if bat_age < 5.0 and bat >= 0.0 else "unknown"),
+            KeyValue(key="ep_version", value=self.link.version()),
+            KeyValue(key="tof_age_s", value=f"{tof_age:.2f}"),
+            KeyValue(key="tof_mm", value=",".join(str(v) for v in tof)),
         ]
         arr = DiagnosticArray()
         arr.header.stamp = self.get_clock().now().to_msg()
