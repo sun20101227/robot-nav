@@ -115,10 +115,19 @@ class EpLink:
                     raise RuntimeError("SDK initialize 返回失败")
                 r.chassis.sub_position(cs=0, freq=20, callback=self._on_pos)
                 r.chassis.sub_attitude(freq=20, callback=self._on_atti)
-                r.chassis.sub_imu(freq=20, callback=self._on_imu)
+                try:
+                    r.chassis.sub_imu(freq=20, callback=self._on_imu)
+                except Exception as e:                       # optional: yaw still comes from the attitude feed
+                    self._log.warn(f"IMU 订阅失败：{e}")
                 if self.tof_enabled:
-                    r.sensor.sub_distance(freq=10, callback=self._on_tof)
-                r.battery.sub_battery_info(freq=1, callback=self._on_battery)
+                    try:
+                        r.sensor.sub_distance(freq=10, callback=self._on_tof)
+                    except Exception as e:                   # optional: firmware may not expose the ToF module
+                        self._log.warn(f"ToF 订阅失败：{e}")
+                try:
+                    r.battery.sub_battery_info(freq=1, callback=self._on_battery)
+                except Exception as e:
+                    self._log.warn(f"电池订阅失败：{e}")
                 try:
                     version = r.get_version()
                 except Exception:
