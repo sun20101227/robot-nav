@@ -11,12 +11,13 @@ set -euo pipefail
 : "${YACHIYO_IMAGE:?set YACHIYO_IMAGE in /etc/yachiyo/robot.env}"
 : "${YACHIYO_CONTAINER:?set YACHIYO_CONTAINER in /etc/yachiyo/robot.env}"
 : "${YACHIYO_DATA_VOLUME:?set YACHIYO_DATA_VOLUME in /etc/yachiyo/robot.env}"
-: "${ESP32_PORT:?}" "${LIDAR_PORT:?}" "${NAV:?}" "${OPERATOR_HOSTS:?}"
+: "${RM_CONN:?}" "${LIDAR_PORT:?}" "${NAV:?}" "${OPERATOR_HOSTS:?}"
 
 # Remove a container left behind by an unclean shutdown/power loss; systemd owns this name.
 docker rm -f "$YACHIYO_CONTAINER" >/dev/null 2>&1 || true
 
-# Major numbers: 4 = ttyS*, 166 = ttyACM*, 188 = ttyUSB*, 204 = ttyAMA*.
+# Major numbers: 4 = ttyS*, 166 = ttyACM*, 188 = ttyUSB*, 204 = ttyAMA* (LD19 uses ttyUSB).
+# The EP's USB link is RNDIS networking, exposed by --network host once the host brings usb0 up.
 exec docker run --rm \
   --name "$YACHIYO_CONTAINER" \
   --network host \
@@ -30,7 +31,8 @@ exec docker run --rm \
   --device-cgroup-rule='c 204:* rmw' \
   -v /dev:/dev \
   -v "${YACHIYO_DATA_VOLUME}:/root/.local/share/yachiyo_operator" \
-  -e ESP32_PORT \
+  -e RM_CONN \
+  -e RM_SN \
   -e LIDAR_PORT \
   -e NAV \
   -e OPERATOR_HOSTS \

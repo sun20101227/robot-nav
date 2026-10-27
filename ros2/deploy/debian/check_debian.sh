@@ -51,7 +51,7 @@ for unit in yachiyo-robot yachiyo-bag; do
   systemctl is-active --quiet "$unit" && pass "$unit running" || fail "$unit not running (journalctl -u $unit -n 50)"
 done
 
-for dev in "${ESP32_PORT:-/dev/esp32}" "${LIDAR_PORT:-/dev/ld19}"; do
+for dev in "${LIDAR_PORT:-/dev/ld19}"; do
   if [ -e "$dev" ]; then pass "$dev -> $(readlink -f "$dev")"; else warn "$dev absent (device unplugged, or a different USB chip: see 99-yachiyo-serial.rules)"; fi
 done
 
@@ -79,6 +79,18 @@ if command -v docker >/dev/null 2>&1 && [ "$(docker inspect -f '{{.State.Running
     sleep 5
   done
   [ "$hb" = 1 ] && pass "operator_lock heartbeat present" || fail "no operator_lock heartbeat (gateway down: the chassis cannot move)"
+
+  if docker exec "$container" python3 -c 'import robomaster' >/dev/null 2>&1; then
+    pass "RoboMaster SDK importable"
+  else
+    fail "RoboMaster SDK missing in the image (rebuild from ros2/deploy/debian/Dockerfile)"
+  fi
+  if timeout 10 docker exec "$container" bash -lc \
+      'source /opt/ros/jazzy/setup.bash; source /ws/install/setup.bash; timeout 8 ros2 topic echo --once /odom nav_msgs/msg/Odometry' >/dev/null 2>&1; then
+    pass "/odom publishing (EP connected)"
+  else
+    warn "/odom absent (EP not connected or link down)"
+  fi
 fi
 
 newest=$(find "${BAG_DIR:-$HOME/bags}" -mindepth 1 -maxdepth 1 -type d -name 'run-*' 2>/dev/null | sort | tail -1)

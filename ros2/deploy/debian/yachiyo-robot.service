@@ -1,5 +1,5 @@
 [Unit]
-Description=Yachiyo robot stack in Docker (ESP32 bridge, LD19, EKF, Nav2, operator gateway on :8766)
+Description=Yachiyo robot stack in Docker (RoboMaster EP base, LD19, EKF, Nav2, operator gateway on :8766)
 After=network-online.target docker.service
 Wants=network-online.target
 Requires=docker.service
@@ -13,7 +13,7 @@ User=root
 EnvironmentFile=/etc/yachiyo/robot.env
 ExecStart=/opt/yachiyo/run_robot_container.sh
 ExecStop=-/usr/bin/docker stop --signal SIGINT ${YACHIYO_CONTAINER}
-# A restart comes back LOCKED (gateway) and the ESP32 locked itself on link loss: nothing moves until a person
+# A restart comes back LOCKED (gateway) and EP link loss locks the base: nothing moves until a person
 # clears, slides to start and presses the button on the car.
 Restart=always
 RestartSec=5

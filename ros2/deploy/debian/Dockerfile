@@ -38,6 +38,9 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
       ros-jazzy-rosbag2-storage-default-plugins \
       python3-colcon-common-extensions \
       python3-serial \
+      python3-numpy \
+      python3-netaddr \
+      python3-netifaces \
       iproute2 \
       curl \
     && rm -rf /var/lib/apt/lists/*
@@ -47,6 +50,11 @@ COPY ros2/src ./src
 # hadolint ignore=SC1091
 RUN . /opt/ros/jazzy/setup.sh \
     && colcon build --cmake-args -DCMAKE_BUILD_TYPE=Release --parallel-workers 2
+
+# DJI RoboMaster SDK: vendored because PyPI has no aarch64/Python 3.12 wheel. media.py is stubbed (no
+# libmedia_codec.so); the chassis/sensor APIs are pure Python. Registered on the default sys.path.
+COPY ros2/third_party/robomaster-sdk /opt/robomaster-sdk
+RUN echo /opt/robomaster-sdk/src > /usr/local/lib/python3.12/dist-packages/robomaster-vendored.pth
 
 COPY ros2/deploy/record_bag.sh /opt/yachiyo/record_bag.sh
 COPY ros2/deploy/debian/entrypoint.sh /opt/yachiyo/entrypoint.sh

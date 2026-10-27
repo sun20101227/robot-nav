@@ -43,6 +43,13 @@ class FakeRobot:
         if self.mcu == "ARMED":
             self.mcu = "RUNNING"
 
+    def press_start(self):
+        self.calls.append(("press_start",))
+        if self.mcu != "ARMED":
+            return False, "未布防"
+        self.mcu = "RUNNING"
+        return True, "ok"
+
     def teleop(self, vx, w):
         self.calls.append(("teleop", vx, w))
 
@@ -144,13 +151,35 @@ class AuthorityTests(unittest.TestCase):
         st = s.do("start", "slide-confirmed")
         self.assertEqual(r.mcu, "ARMED")
         self.assertTrue(st["nav"]["startPending"])
-        self.assertIn("车上的启动按钮", st["nav"]["reason"])
+        self.assertIn("车上屏按启动", st["nav"]["reason"])
         self.assertNotIn("navigate", r.names())
         clk.t += 100; s.do("heartbeat")
         r.press_button(); a.tick()
         self.assertEqual(r.calls[-1], ("navigate", 2.0, 1.0, None))
         r.nav = "SUCCEEDED"; a.tick()
         self.assertEqual(a.message, "已到达目标")
+
+    def test_controller_press_start_only_from_armed(self):
+        a, r, clk = make()
+        s = Session(a, a.identify(C))
+        s.do("clearFaults"); s.do("startManual")
+        self.assertEqual(r.mcu, "ARMED")
+        st = s.do("pressStart")
+        self.assertEqual(r.mcu, "RUNNING")
+        self.assertIn(("press_start",), r.calls)
+        self.assertEqual(st["nav"]["mcuState"], "RUNNING")
+        a.tick()
+        self.assertEqual(a.message, "已启动，可按住摇杆遥控")
+
+    def test_phone_cannot_press_start(self):
+        a, r, clk = make()
+        phone = self._pair(a, clk)
+        s = Session(a, phone, "手机")
+        s.do("clearFaults"); s.do("start", "slide-confirmed")
+        self.assertEqual(r.mcu, "ARMED")
+        with self.assertRaises(AuthorityError) as e:
+            s.do("pressStart")
+        self.assertEqual(e.exception.status, 403)
 
     def test_mcu_lock_cancels_navigation(self):
         a, r, _ = make()

@@ -5,8 +5,8 @@ sonar_ranges: Gazebo narrow gpu_lidar "sonar/<name>" (LaserScan) -> "range/<name
               Nav2's collision monitor treats an out-of-range reading as invalid data and stops the robot.
 cmd_vel_unstamp: "cmd_vel" (TwistStamped, after collision_monitor) -> "cmd_vel_gz" (Twist) for ros_gz_bridge.
                  With emulate_mcu:=true it also plays the ESP32 for the operator gateway: the same services and
-                 diagnostics as esp32_bridge (LOCKED -> clear -> IDLE -> arm -> ARMED -> start button -> RUNNING;
-                 stop -> LOCKED), plus esp32_bridge/press_start standing in for the physical button. Motion is only
+                 diagnostics as base (LOCKED -> clear -> IDLE -> arm -> ARMED -> start button -> RUNNING;
+                 stop -> LOCKED), plus base/press_start standing in for the physical button. Motion is only
                  passed through while RUNNING.
 """
 import math
@@ -43,7 +43,7 @@ class SonarRanges(Node):
 
 
 class CmdVelUnstamp(Node):
-    """Stands in for esp32_bridge + ESP32 in simulation: the same 0.3 s command timeout (release = stop), lateral
+    """Stands in for the base controller in simulation: the same 0.3 s command timeout (release = stop), lateral
     velocity dropped (skid-steer), outline-speed scaling |v| + |w|*R <= limit, and a steady 20 Hz output so the
     Gazebo drive never keeps a stale command."""
 
@@ -58,7 +58,7 @@ class CmdVelUnstamp(Node):
         if self.emulate:
             self.diag = self.create_publisher(DiagnosticArray, "diagnostics", 10)
             for name, fn in (("clear", self._clear), ("arm", self._arm), ("stop", self._stop), ("press_start", self._press)):
-                self.create_service(Trigger, f"esp32_bridge/{name}", lambda req, res, fn=fn: self._reply(res, *fn()))
+                self.create_service(Trigger, f"base/{name}", lambda req, res, fn=fn: self._reply(res, *fn()))
             self.create_timer(0.5, self._publish_diag)
         self.last = None
         self.last_time = None
@@ -98,8 +98,8 @@ class CmdVelUnstamp(Node):
         return res
 
     def _publish_diag(self):
-        text = {"LOCKED": "锁定", "IDLE": "已清锁未启动", "ARMED": "等待车上启动按钮", "RUNNING": "运行"}[self.mcu_state]
-        d = DiagnosticStatus(name="esp32_bridge", hardware_id="simulation",
+        text = {"LOCKED": "锁定", "IDLE": "已清锁未启动", "ARMED": "等待车上启动", "RUNNING": "运行"}[self.mcu_state]
+        d = DiagnosticStatus(name="base", hardware_id="simulation",
                              level=DiagnosticStatus.OK if self.mcu_state == "RUNNING" else DiagnosticStatus.WARN,
                              message=text + (f"：{self.mcu_fault}" if self.mcu_fault else ""))
         d.values = [KeyValue(key=k, value=v) for k, v in

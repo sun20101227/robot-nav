@@ -1,0 +1,350 @@
+"""RoboMaster EP base controller on the Orange Pi 5 Plus.
+
+Replaces the ESP32 bridge: the chassis link, the LOCKED/IDLE/ARMED/RUNNING interlock,
+the velocity veto and /odom + /imu/data all live here. Nav2 remains the navigation base;
+this node only turns /cmd_vel (TwistStamped) into EP wheel commands.
+
+The EP's own controller stops the motors if no drive_speed arrives for the timeout we pass,
+so a dead node/Pi does not leave the chassis driving.
+"""
+import math
+import threading
+import time
+
+import rclpy
+from rclpy.node import Node
+from rclpy.qos import qos_profile_sensor_data
+from geometry_msgs.msg import TwistStamped
+from nav_msgs.msg import Odometry
+from sensor_msgs.msg import Imu
+from diagnostic_msgs.msg import DiagnosticArray, DiagnosticStatus, KeyValue
+from std_srvs.srv import Trigger
+
+from .rm_safety import SafetyState, TEXT, RUNNING
+
+
+def _clamp(v, lo, hi):
+    return lo if v < lo else hi if v > hi else v
+
+
+def _wrap_deg(d):
+    while d > 180.0:
+        d -= 360.0
+    while d < -180.0:
+        d += 360.0
+    return d
+
+
+class EpLink:
+    """Owns the RoboMaster SDK connection in a background thread and caches the last telemetry."""
+
+    def __init__(self, log, conn_type, sn):
+        self._log = log
+        self.conn_type = conn_type
+        self.sn = sn or None
+        self._lock = threading.Lock()
+        self._robot = None
+        self._chassis = None
+        self._connected = False
+        self._error = ""
+        self._last_data = 0.0
+        self._pos = (0.0, 0.0, 0.0)
+        self._atti = (0.0, 0.0, 0.0)
+        self._imu = (0.0,) * 6
+        self._stop = False
+        self._logged_error = False
+        self._thread = threading.Thread(target=self._run, name="ep-link", daemon=True)
+        self._thread.start()
+
+    # SDK callbacks (SDK threads)
+    def _on_pos(self, x, y, z):
+        with self._lock:
+            self._pos = (float(x), float(y), float(z))
+            self._last_data = time.monotonic()
+
+    def _on_atti(self, yaw, pitch, roll):
+        with self._lock:
+            self._atti = (float(yaw), float(pitch), float(roll))
+            self._last_data = time.monotonic()
+
+    def _on_imu(self, ax, ay, az, gx, gy, gz):
+        with self._lock:
+            self._imu = (ax, ay, az, gx, gy, gz)
+            self._last_data = time.monotonic()
+
+    def _run(self):
+        while not self._stop:
+            try:
+                from robomaster import robot as rm_robot
+                r = rm_robot.Robot()
+                if not r.initialize(conn_type=self.conn_type, sn=self.sn):
+                    raise RuntimeError("SDK initialize 返回失败")
+                r.chassis.sub_position(cs=0, freq=20, callback=self._on_pos)
+                r.chassis.sub_attitude(freq=20, callback=self._on_atti)
+                r.chassis.sub_imu(freq=20, callback=self._on_imu)
+                with self._lock:
+                    self._robot, self._chassis = r, r.chassis
+                    self._connected, self._error, self._last_data = True, "", time.monotonic()
+                    self._logged_error = False
+                self._log.info(f"RoboMaster EP 已连接（{self.conn_type}）")
+                while not self._stop:
+                    with self._lock:
+                        age = time.monotonic() - self._last_data
+                        lost = not self._connected
+                    if lost:
+                        raise RuntimeError("底盘链路已断开")
+                    if age > 1.0:
+                        raise RuntimeError("底盘遥测超时")
+                    time.sleep(0.1)
+            except Exception as e:                       # one message per outage, then retry
+                with self._lock:
+                    was = self._connected or not self._logged_error
+                    self._connected, self._error = False, str(e)[:160]
+                    self._logged_error = True
+                    robot, self._robot, self._chassis = self._robot, None, None
+                if was:
+                    self._log.warn(f"RoboMaster EP 连接中断：{self._error}；2 s 后重试")
+                try:
+                    if robot is not None:
+                        robot.close()
+                except Exception:
+                    pass
+                if not self._stop:
+                    time.sleep(2.0)
+
+    def connected(self):
+        with self._lock:
+            return self._connected
+
+    def status(self):
+        with self._lock:
+            return self._connected, self._error, time.monotonic() - self._last_data
+
+    def snapshot(self):
+        with self._lock:
+            return self._pos, self._atti, self._imu
+
+    def alive(self, max_age=0.5):
+        with self._lock:
+            return self._connected and (time.monotonic() - self._last_data) < max_age
+
+    def drive(self, vx, wz):
+        with self._lock:
+            chassis = self._chassis
+        if chassis is None:
+            return
+        try:
+            # timeout: the EP stops by itself if this node stops sending (dead Pi / dead process).
+            chassis.drive_speed(x=vx, y=0.0, z=math.degrees(wz), timeout=0.5)
+        except Exception as e:
+            with self._lock:
+                self._connected, self._error = False, f"下发速度失败：{e}"
+                self._chassis = None
+
+    def close(self):
+        self._stop = True
+        with self._lock:
+            robot, self._robot = self._robot, None
+            self._chassis, self._connected = None, False
+        try:
+            if robot is not None:
+                robot.close()
+        except Exception:
+            pass
+        self._thread.join(timeout=3.0)
+
+
+class RmBase(Node):
+    def __init__(self):
+        super().__init__("base")
+        self.max_speed = float(self.declare_parameter("max_speed_mps", 0.10).value)
+        self.max_yaw = float(self.declare_parameter("max_yaw_radps", 0.30).value)
+        self.radius = float(self.declare_parameter("envelope_radius_m", 0.35).value)
+        self.cmd_timeout = float(self.declare_parameter("cmd_timeout_s", 0.30).value)
+        rate = float(self.declare_parameter("rate_hz", 20.0).value)
+        conn = str(self.declare_parameter("conn_type", "rndis").value)
+        sn = str(self.declare_parameter("sn", "").value)
+
+        self.conn_type = conn
+        self.safety = SafetyState()
+        self.link = EpLink(self.get_logger(), conn, sn)
+        self._cmd = (0.0, 0.0, -10.0)
+        self._cmd_lock = threading.Lock()
+        self._vel_ref = None
+        self._twist = (0.0, 0.0, 0.0)
+        self._wz = 0.0
+
+        self.odom_pub = self.create_publisher(Odometry, "odom", 10)
+        self.imu_pub = self.create_publisher(Imu, "imu/data", qos_profile_sensor_data)
+        self.diag_pub = self.create_publisher(DiagnosticArray, "diagnostics", 10)
+        self.create_subscription(TwistStamped, "cmd_vel", self._on_cmd, 10)
+        self.create_service(Trigger, "~/clear", self._srv_clear)
+        self.create_service(Trigger, "~/arm", self._srv_arm)
+        self.create_service(Trigger, "~/stop", self._srv_stop)
+        self.create_service(Trigger, "~/press_start", self._srv_press_start)
+        self.create_timer(1.0 / max(1.0, rate), self._tick)
+        self.create_timer(0.5, self._publish_diag)
+
+    # ---------- inputs ----------
+    def _on_cmd(self, msg):
+        vx = float(msg.twist.linear.x)
+        wz = float(msg.twist.angular.z)
+        if not (math.isfinite(vx) and math.isfinite(wz)):
+            return
+        with self._cmd_lock:
+            self._cmd = (vx, wz, time.monotonic())
+
+    def _srv_clear(self, req, res):
+        ok, msg = self.safety.clear(self.link.alive())
+        res.success, res.message = ok, msg
+        return res
+
+    def _srv_arm(self, req, res):
+        ok, msg = self.safety.arm(self.link.alive())
+        res.success, res.message = ok, msg
+        return res
+
+    def _srv_stop(self, req, res):
+        ok, msg = self.safety.stop("控制端锁停")
+        res.success, res.message = ok, msg
+        return res
+
+    def _srv_press_start(self, req, res):
+        ok, msg = self.safety.press_start(self.link.alive())
+        if ok:
+            self.get_logger().info("车上屏启动：RUNNING")
+        res.success, res.message = ok, msg
+        return res
+
+    # ---------- 20 Hz ----------
+    def _tick(self):
+        link_ok = self.link.alive()
+        if self.safety.tick(link_ok):
+            self.get_logger().warn(self.safety.message)
+
+        if self.safety.state == RUNNING and link_ok:
+            with self._cmd_lock:
+                vx, wz, t = self._cmd
+            if time.monotonic() - t > self.cmd_timeout:
+                vx, wz = 0.0, 0.0
+            vx = _clamp(vx, -self.max_speed, self.max_speed)
+            wz = _clamp(wz, -self.max_yaw, self.max_yaw)
+            envelope = abs(vx) + abs(wz) * self.radius
+            if envelope > self.max_speed:
+                scale = self.max_speed / envelope
+                vx, wz = vx * scale, wz * scale
+            self.link.drive(vx, wz)
+        elif link_ok:
+            self.link.drive(0.0, 0.0)
+
+        self._publish_odom()
+        self._publish_imu()
+
+    # ---------- outputs ----------
+    def _publish_odom(self):
+        if not self.link.alive(1.0):
+            return
+        (x, y, _), (yaw_deg, _, _), _ = self.link.snapshot()
+        yaw = math.radians(yaw_deg)
+        now = time.monotonic()
+        # The EP reports position/attitude at 10-20 Hz; differentiate over a 0.2 s window so the twist does
+        # not alternate between zero and a spike on ticks that fall between two telemetry updates.
+        if self._vel_ref is None:
+            self._vel_ref = (x, y, yaw, yaw_deg, now)
+        elif now - self._vel_ref[4] >= 0.2:
+            lx, ly, lyaw, lyaw_deg, lt = self._vel_ref
+            dt = now - lt
+            dx, dy = x - lx, y - ly
+            c, s = math.cos(lyaw), math.sin(lyaw)
+            self._twist = ((dx * c + dy * s) / dt,            # world -> base frame
+                           (-dx * s + dy * c) / dt,
+                           math.radians(_wrap_deg(yaw_deg - lyaw_deg)) / dt)
+            self._vel_ref = (x, y, yaw, yaw_deg, now)
+        vx, vy, wz = self._twist
+        self._wz = wz
+
+        m = Odometry()
+        m.header.stamp = self.get_clock().now().to_msg()
+        m.header.frame_id = "odom"
+        m.child_frame_id = "base_link"
+        m.pose.pose.position.x = x
+        m.pose.pose.position.y = y
+        m.pose.pose.orientation.z = math.sin(yaw / 2.0)
+        m.pose.pose.orientation.w = math.cos(yaw / 2.0)
+        m.twist.twist.linear.x = vx
+        m.twist.twist.linear.y = vy
+        m.twist.twist.angular.z = wz
+        for i in range(6):
+            m.pose.covariance[i * 7] = 1e3
+        m.twist.covariance[0] = 0.01
+        m.twist.covariance[7] = 0.02          # mecanum: lateral motion is real but noisy
+        m.twist.covariance[35] = 0.01
+        self.odom_pub.publish(m)
+
+    def _publish_imu(self):
+        if not self.link.alive(1.0):
+            return
+        _, (yaw_deg, pitch_deg, roll_deg), _ = self.link.snapshot()
+        yaw, pitch, roll = (math.radians(v) for v in (yaw_deg, pitch_deg, roll_deg))
+        cy, sy = math.cos(yaw / 2.0), math.sin(yaw / 2.0)
+        cp, sp = math.cos(pitch / 2.0), math.sin(pitch / 2.0)
+        cr, sr = math.cos(roll / 2.0), math.sin(roll / 2.0)
+        m = Imu()
+        m.header.stamp = self.get_clock().now().to_msg()
+        m.header.frame_id = "imu_link"
+        m.orientation.x = sr * cp * cy - cr * sp * sy
+        m.orientation.y = cr * sp * cy + sr * cp * sy
+        m.orientation.z = cr * cp * sy - sr * sp * cy
+        m.orientation.w = cr * cp * cy + sr * sp * sy
+        m.angular_velocity.z = self._wz
+        for i in range(3):
+            m.orientation_covariance[i * 3 + i] = 0.01
+        for i in range(3):
+            m.angular_velocity_covariance[i * 3 + i] = 1e6
+        m.angular_velocity_covariance[8] = 0.01
+        m.linear_acceleration_covariance[0] = -1.0    # not used by the EKF
+        self.imu_pub.publish(m)
+
+    def _publish_diag(self):
+        connected, error, age = self.link.status()
+        st = DiagnosticStatus()
+        st.name = self.get_name()                 # the operator gateway matches this exact string ("base")
+        st.hardware_id = self.conn_type
+        st.level = DiagnosticStatus.OK if self.safety.state == RUNNING else DiagnosticStatus.WARN
+        if not connected:
+            st.level = DiagnosticStatus.ERROR
+        st.message = f"{TEXT[self.safety.state]}：{self.safety.message}"
+        st.values = [
+            KeyValue(key="state", value=self.safety.state),
+            KeyValue(key="estop_released", value="True"),
+            KeyValue(key="imu_valid", value=str(self.link.alive(1.0))),
+            KeyValue(key="faults", value=hex(self.safety.faults)),
+            KeyValue(key="faults_text", value=self.safety.message if self.safety.faults else ""),
+            KeyValue(key="connected", value=str(connected)),
+            KeyValue(key="link_error", value=error),
+            KeyValue(key="telemetry_age_s", value=f"{age:.2f}"),
+        ]
+        arr = DiagnosticArray()
+        arr.header.stamp = self.get_clock().now().to_msg()
+        arr.status = [st]
+        self.diag_pub.publish(arr)
+
+    def shutdown(self):
+        try:
+            self.safety.stop("服务正在关闭")
+            self.link.drive(0.0, 0.0)
+        finally:
+            self.link.close()
+
+
+def main(args=None):
+    rclpy.init(args=args)
+    node = RmBase()
+    try:
+        rclpy.spin(node)
+    except KeyboardInterrupt:
+        pass
+    finally:
+        node.shutdown()
+        node.destroy_node()
+        rclpy.try_shutdown()

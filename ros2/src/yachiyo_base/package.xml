@@ -2,7 +2,7 @@
 <package format="3">
   <name>yachiyo_base</name>
   <version>0.1.0</version>
-  <description>Bridge between ROS 2 (Nav2) and the ESP32 safety controller over serial protocol v2.</description>
+  <description>RoboMaster EP base controller (SDK link, safety interlock, odometry) for the Nav2 stack.</description>
   <maintainer email="robot-nav@example.com">robot-nav</maintainer>
   <license>Proprietary</license>
   <exec_depend>rclpy</exec_depend>

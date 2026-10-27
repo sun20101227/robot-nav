@@ -1,5 +1,20 @@
 # 本轮验证记录
 
+## 2026-10-27 EP 单主控改造（进行中）
+
+- 删除 ESP32：`firmware/esp32/`、`bridge_node.py`、`protocol.py`、`link.py`、`odometry.py`、`fake_esp32.py`、`serial_acceptance.py`、`docs/protocol-v2.md`。
+- 新增 `yachiyo_base/rm_base_node.py` + `rm_safety.py`：RoboMaster SDK 连接、LOCKED/IDLE/ARMED/RUNNING 状态机、`base/{clear,arm,stop,press_start}`、`/cmd_vel`（TwistStamped）→ `drive_speed`、`/odom`、`/imu/data`、`diagnostics(name=base)`。
+- 网关：`bridge` 默认 `base`；新增 `pressStart`（仅 controller）；车上屏“车上启动”按钮；手机不能启动。
+- Nav2：移除 8 路超声 `range_layer` 与碰撞监控 range 源（只用 `/scan`）；足迹改为 0.32×0.24 m 占位。
+- SDK：官方 0.1.1.68 vendor 到 `ros2/third_party/robomaster-sdk`，`media.py` 替换为 stub（aarch64 无 `libmedia_codec.so`）；镜像内置，不依赖 pip 公网。
+- 本地：`compileall` 通过；`pytest ros2/src/yachiyo_base/test ros2/src/yachiyo_operator/test` **28/28 通过**（新增 7 项状态机 + 2 项 pressStart）。
+- **aarch64 镜像重建通过**（`yachiyo-robot:jazzy` 1.33 GB）；容器内 `import robomaster` + `from robomaster import robot` 通过（media stub 生效，不再找 `libmedia_codec.so`）。
+- **无硬件验收 12/12 通过**（容器内，SDK 替身）：启动 LOCKED → clear→IDLE → arm→ARMED → press_start→RUNNING → 速度到“EP” → /odom vx=0.053 → 松手归零 → stop→LOCKED → 锁定后运动指令被丢弃。
+- `check_debian.sh` 0 failure；唯一 WARN 是 LD19 未插和 `/odom` 无数据（EP 未接）。
+- 运行栈节点：`/base`、`/ld19`、`/operator_gateway` 在线；网关页面含“车上启动”按钮。
+- 修掉两个实测 bug：IMU 协方差按 4×4 写的导致节点启动崩溃；位置差分落在 20 Hz 空档导致 odom 速度为 0（改为 0.2 s 窗口）。
+- 待验证：EP 实机 RNDIS 连接、Nav2 短距点到点、实体手机/屏幕、续航。
+
 ## 2026-10-27 Debian / 香橙派 5 Plus 部署适配
 
 环境：Windows 开发机（Node v26.8.1，Python 3.13.7，Git Bash）＋ **实体香橙派 5 Plus**（Debian 12 bookworm，aarch64，内核 6.1.43-rockchip-rk3588，31 GiB RAM，10.168.1.113）。

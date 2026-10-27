@@ -3,7 +3,7 @@
 适用范围：**Orange Pi 5 Plus（RK3588，arm64）+ Debian 12 bookworm 或 Debian 13 trixie**（推荐）。Debian 11 bullseye 也能走容器路径，但已 EOL，安装脚本会给出警告。
 本文替代 README 中“保留官方 Android 12”的旧前提；Android/Kotlin 相关章节仅作历史记录。
 
-> 状态（2026-10-27）：已在实体 **香橙派 5 Plus（Debian 12 bookworm，aarch64，内核 6.1.43-rockchip-rk3588）** 上执行 `install_debian.sh`、构建 arm64 镜像、启动两个服务，并通过 `check_debian.sh` **0 failure**；操作网关页面与 API、ROS 节点和 `/operator_lock` 心跳均正常。串口协议已用 `ros2/tools/fake_esp32.py`（pty）验证 LOCKED→IDLE→ARMED→RUNNING→拔插新会话 LOCKED；整机重启已验证；浏览器端令牌配对、6 位手机配对、申请控制/锁停也已实测。**真实 ESP32/LD19、电机、真实导航、实体手机/触摸屏和 2 小时续航仍未验证**。下方验收项仍需在接线后逐项完成。
+> 状态（2026-10-27）：已在实体 **香橙派 5 Plus（Debian 12 bookworm，aarch64，内核 6.1.43-rockchip-rk3588）** 上执行 `install_debian.sh`、构建 arm64 镜像、启动两个服务，并通过 `check_debian.sh` **0 failure**；操作网关页面与 API、ROS 节点和 `/operator_lock` 心跳均正常。旧的 ESP32 串口链路已用 `fake_esp32.py` 验证（历史记录）。当前底盘改为 **DJI RoboMaster EP**：SDK 已随镜像内置，节点为 `robomaster_base`。整机重启已验证；浏览器端令牌配对、6 位手机配对、申请控制/锁停也已实测。**真实 EP、LD19、真实导航、实体手机/触摸屏和 2 小时续航仍未验证**。下方验收项仍需在接线后逐项完成。
 
 ## 1. 为什么用 Docker
 
@@ -13,7 +13,7 @@ Debian 12/13 不提供 ROS 2 Jazzy 的软件包（Jazzy 只发布 Ubuntu 24.04 n
 
 ```text
 Debian 12/13 (arm64)
-├─ udev：/dev/esp32、/dev/ld19
+├─ udev：/dev/ld19（EP 是 RNDIS 网卡，不需要串口别名）
 ├─ systemd：yachiyo-robot / yachiyo-bag
 └─ Docker（host network + host IPC）
    └─ ros:jazzy-ros-base (Ubuntu 24.04, arm64)
@@ -22,9 +22,9 @@ Debian 12/13 (arm64)
 ```
 
 - 容器与宿主机共享网络命名空间：手机访问 `<板卡IP>:8766`，ROS 2 仍只走 loopback（`ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST`）。
-- 容器挂载 `/dev`，并用 device cgroup 只放行串口主设备号（ttyS/ttyACM/ttyUSB/ttyAMA），所以**拔插 ESP32/雷达后无需重建容器**。
+- 容器挂载 `/dev`，并用 device cgroup 只放行串口主设备号（ttyS/ttyACM/ttyUSB/ttyAMA），所以**拔插雷达后无需重建容器**；EP 的 USB 网卡由宿主机拉起 `usb0`。
 - 令牌数据放在 Docker 命名卷 `yachiyo-operator-data`，不写进镜像，也不会被 `--rm` 删除。
-- 镜像里的固件并未包含电机使能；ESP32 仍以 `ROBOT_ENABLE_MOTORS=0` 编译。启动后网关保持 LOCKED。
+- 底盘运动由镜像内的 RoboMaster SDK 驱动（`RM_CONN=rndis/ap/sta`）。启动后网关保持 LOCKED，清锁 + 布防 + 车上屏启动后才允许运动。
 
 ## 2. 部署前检查
 
@@ -61,7 +61,7 @@ sudo bash ros2/deploy/install_debian.sh --user robot --start
 
 1. 检查系统是 Debian 12/13；
 2. 若没有 Docker，安装 Debian 的 `docker.io` 并启动 `docker.service`；
-3. 安装 `/etc/udev/rules.d/99-yachiyo-serial.rules`（`/dev/esp32`、`/dev/ld19`）；
+3. 安装 `/etc/udev/rules.d/99-yachiyo-serial.rules`（`/dev/ld19`）；
 4. 安装 `/opt/yachiyo/{run_robot_container.sh,run_bag_container.sh,check_debian.sh,record_bag.sh}`，并把 `--user` 加入 `dialout`、`docker` 组（`docker` 组等价 root，仅限操作者账号）；
 5. 安装 `/etc/yachiyo/robot.env`（**已存在则不覆盖**）；
 6. 安装并启用 `yachiyo-robot.service`、`yachiyo-bag.service`；
@@ -96,13 +96,13 @@ journalctl -u yachiyo-robot -f
 
 | udev 别名 | 设备 | 说明 |
 |---|---|---|
-| `/dev/esp32` | ESP32-S3 原生 USB（Espressif USB-Serial/JTAG，`303a:1001`） | 接开发板的 **USB** 口，不是 UART 口 |
+| `usb0`（EP） | RoboMaster EP 的 USB RNDIS 网卡，`192.168.42.x` | `RM_CONN=rndis`；Wi-Fi 组网时用 `sta` |
 | `/dev/ld19` | LD19 雷达的 CP2102 转接板（`10c4:ea60`） | 若同芯片设备冲突，改按序列号匹配 |
 
 检查：
 
 ```bash
-ls -l /dev/esp32 /dev/ld19
+ls -l /dev/ld19; ip -br addr show usb0
 udevadm info -a -n /dev/ttyACM0 | grep -E 'idVendor|idProduct|serial'
 groups
 ```
@@ -127,7 +127,7 @@ docker logs -f yachiyo-robot
 
 - 手机/平板：`http://<板卡IP>:8766/`，显示大屏用 `/display.html`。
 - 同网段的旧浏览器页面不会自动获得控制权；仍然需要配对、申请租约、清锁、滑动启动、车上实体按钮。
-- 服务重启、容器重建、ESP32 掉线恢复都不会自动续跑，网关回到 LOCKED。
+- 服务重启、容器重建、EP 断链恢复都不会自动续跑，网关回到 LOCKED。
 - 停止：`sudo systemctl stop yachiyo-robot`（`yachiyo-bag` 会随 `PartOf` 停止）。
 
 ### 5.1 车载大屏（可选）

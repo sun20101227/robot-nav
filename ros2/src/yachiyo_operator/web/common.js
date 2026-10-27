@@ -15,7 +15,7 @@ export async function api(path, { method = 'GET', body, token, keepalive = false
   return data;
 }
 
-const STATE_TEXT = { LOCKED: '锁停', IDLE: '已清锁未启动', ARMED: '等待车上启动按钮', RUNNING: '运行（待命）', NAVIGATING: '导航中', MANUAL: '手动遥控', ARRIVED: '已到达' };
+const STATE_TEXT = { LOCKED: '锁停', IDLE: '已清锁未启动', ARMED: '等待车上启动', RUNNING: '运行（待命）', NAVIGATING: '导航中', MANUAL: '手动遥控', ARRIVED: '已到达' };
 export const stateText = (s) => STATE_TEXT[s] || s;
 
 /** Decodes the occupancy grid once per revision into an offscreen canvas (0..100 cost, 255 unknown). */

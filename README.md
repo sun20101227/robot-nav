@@ -1,6 +1,6 @@
 # Robot Nav｜带屏离线导航验证车
 
-> **2026-10-27 主控系统变更：目标改为香橙派 5 Plus + Debian 12/13（arm64）。** 真车栈通过 Docker 运行 ROS 2 Jazzy，部署与验收见 [Debian 部署说明](docs/debian-orangepi5plus.md)。已在实体香橙派（Debian 12 bookworm / aarch64）完成镜像构建、服务启动和 `check_debian.sh` 0 failure 验证；串口协议用 `fake_esp32.py` 跑通，真实串口设备与电机尚未接入。下文“官方 Android 12”的约束及 Android/Kotlin 章节均为历史记录，不再作为当前前提。
+> **2026-10-27 架构变更：香橙派 5 Plus（Debian 12/13）单主控 + DJI RoboMaster EP 底盘，ESP32 已删除。** 真车栈通过 Docker 运行 ROS 2 Jazzy + Nav2，底盘由 `robomaster_base` 节点经 RoboMaster SDK（默认 USB RNDIS）驱动；清锁/布防/车上启动/锁停全部在香橙派上完成。部署与验收见 [Debian 部署说明](docs/debian-orangepi5plus.md) 和 [ROS 2 说明](ros2/README.md)。**下文凡提 ESP32、8 路超声串口协议、Android/Kotlin 固件的内容均为历史记录，不再是当前实现。**
 
 **当前依据（2026-10-18）：**[移动版八千代-整合规划-v8.pdf](docs/移动版八千代-整合规划-v8.pdf)（一本整合：决策记录、硬件与采购、底盘参数、超声/激光对比、ROS 2 Nav2 架构、协议与安全、ESP32-S3 引脚、进度与验证、下一步、验收；脚本 `tools/build_plan_v8.py`）。采购清单：[purchase-list-v6-雷达超声版.csv](docs/purchase-list-v6-雷达超声版.csv)（1429 + 预留 137 ≈ 1570 元；前置激光雷达 + 8 路超声）。ROS 2 工作区：[ros2/README.md](ros2/README.md)。
 
@@ -40,7 +40,7 @@ Open-LLM-VTuber 可通过 MCP 查询仿真状态、提交**待人工采纳**的�
 
 以下章节保留实体车设计约束。涉及硬件的阶段均须独立验收，不因本轮Web/Kotlin测试通过而自动放行。
 
-基于 **香橙派 5 Plus（RK3588）+ Debian 12/13 + ESP32** 的低速实体小车项目。摄像头固定在随车显示器上，通过场地内固定的 **AprilTag** 标记定位；板载 Linux 完成地图显示、目标选择与路径规划；ESP32 负责底层运动控制和独立停车保护。
+基于 **香橙派 5 Plus（RK3588）+ Debian 12/13 + DJI RoboMaster EP** 的低速实体小车项目。板载 Linux 完成地图显示、目标选择与路径规划；EP 通过 RoboMaster SDK 执行底盘运动，香橙派上的 `robomaster_base` 节点负责状态机、速度否决和里程计。**（以下 ESP32 章节为历史记录。）**
 
 > **当前状态：软件原型，不是可直接运行的实体导航车。**
 > 仓库已有 Android 仿真源码、Kotlin 导航核心及默认禁用硬件的 ESP32 固件骨架。没有经过本次验证的 APK、摄像头定位链路、电机控制链路或实体验收结果。不能通过修改一个配置或使能宏直接接车运行。
@@ -120,7 +120,8 @@ Open-LLM-VTuber 可通过 MCP 查询仿真状态、提交**待人工采纳**的�
 | --- | --- | --- |
 | Android | 地图绘制、鼠标/触摸选点、仿真规划与运动、故障注入、生命周期暂停和软件闭锁源码 | APK 构建与设备验收、真实相机、串口、定位和电机链路 |
 | Kotlin 核心 | 地图解析与校验、外接圆净空检查、A*、仿真跟踪器、定位/控制请求门控、串口协议编解码 | 真实数据集验证与硬件集成；核心软件检查325项已通过 |
-| ESP32 | 协议解析、安全锁停核心、五路测距调度器、原生测试源码 | 真实 HAL、GPIO、编码器闭环、会话建立、状态回传、硬件看门狗集成与烧录验收 |
+| RoboMaster EP | 四轮底盘、SDK 连接、状态机/里程计在 `robomaster_base` 节点；旧的 ESP32 固件已删除 | 实车 RNDIS 连接、Nav2 短距点到点、真实续航 |
+| ~~ESP32~~ | 已删除（历史） | — |
 | 地图 | 6 m × 5 m 的仿真地图，`simulationOnly=true`，标记列表为空 | 实测地图、标记布局、相机标定和车体外参 |
 | 硬件 | 约束和候选方案 | BOM 实价、接线图、承载、供电、急停、两小时续航及实车验证 |
 

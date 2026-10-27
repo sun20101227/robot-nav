@@ -5,12 +5,12 @@
 #   sudo bash ros2/deploy/install_debian.sh --offline-image yachiyo-robot-jazzy-arm64.tar
 #   bash ros2/deploy/install_debian.sh --root /tmp/stage --user "$(id -un)" --no-build   # file staging only
 #
-# Installs: docker.io (if missing), udev aliases (/dev/esp32, /dev/ld19), /opt/yachiyo/*.sh,
+# Installs: docker.io (if missing), udev alias (/dev/ld19), /opt/yachiyo/*.sh,
 # /etc/yachiyo/robot.env (only if missing), the two systemd services, and builds the image from
 # ros2/deploy/debian/Dockerfile. Nothing here touches SSH keys, Wi-Fi or tokens.
 #
 # Debian 12/13 does not package ROS 2 Jazzy, so the stack runs in the official ros:jazzy arm64 image.
-# The ESP32 firmware still has motors compiled out until the bench tests; the gateway starts LOCKED either way.
+# The chassis is a RoboMaster EP driven through the vendored SDK; the gateway starts LOCKED either way.
 set -euo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
 ROS2="$(dirname "$HERE")"
@@ -60,7 +60,7 @@ fi
 HOME_DIR="$(getent passwd "$USER_NAME" 2>/dev/null | cut -d: -f6 || true)"
 HOME_DIR="${HOME_DIR:-/home/$USER_NAME}"
 
-step "udev aliases /dev/esp32 and /dev/ld19"
+step "udev alias /dev/ld19"
 install -D -m 0644 "$HERE/99-yachiyo-serial.rules" "$ROOT/etc/udev/rules.d/99-yachiyo-serial.rules"
 
 step "host scripts in /opt/yachiyo"

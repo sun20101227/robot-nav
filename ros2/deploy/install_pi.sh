@@ -2,7 +2,7 @@
 # Deploy the robot stack on the Pi (Ubuntu 24.04 with ROS 2 from ros2/tools/setup_jazzy.sh --no-sim).
 # Run as root from a copy of the repository on the Pi:
 #   sudo bash ros2/deploy/install_pi.sh [--user robot] [--no-build] [--start]
-# It installs: udev aliases (/dev/esp32, /dev/ld19), /opt/yachiyo/*.sh, the two systemd services (enabled at boot),
+# It installs: udev alias (/dev/ld19), /opt/yachiyo/*.sh, the two systemd services (enabled at boot),
 # /etc/yachiyo/robot.env (only if missing) and builds the workspace as the robot user.
 # Nothing here touches SSH keys, Wi-Fi or tokens. --start starts the services now (the ESP32 firmware still has
 # motors compiled out until the bench tests; the gateway starts LOCKED either way).
@@ -33,7 +33,7 @@ fi
 HOME_DIR="$(getent passwd "$USER_NAME" 2>/dev/null | cut -d: -f6 || true)"
 HOME_DIR="${HOME_DIR:-/home/$USER_NAME}"
 
-step "udev aliases /dev/esp32 and /dev/ld19"
+step "udev alias /dev/ld19"
 install -D -m 0644 "$HERE/99-yachiyo-serial.rules" "$ROOT/etc/udev/rules.d/99-yachiyo-serial.rules"
 
 step "scripts in /opt/yachiyo"
