@@ -76,8 +76,14 @@ class EpLink:
         while not self._stop:
             try:
                 from robomaster import robot as rm_robot
+                from robomaster import conn as rm_conn
                 r = rm_robot.Robot()
-                if not r.initialize(conn_type=self.conn_type, sn=self.sn):
+                # The SDK compares conn_type with `is`; a ROS parameter string is a different object, so map it
+                # to the SDK's own constants or every branch falls through (proxy_addr unbound).
+                selected = {"ap": rm_conn.CONNECTION_WIFI_AP,
+                            "sta": rm_conn.CONNECTION_WIFI_STA,
+                            "rndis": rm_conn.CONNECTION_USB_RNDIS}.get(self.conn_type, self.conn_type)
+                if not r.initialize(conn_type=selected, sn=self.sn):
                     raise RuntimeError("SDK initialize 返回失败")
                 r.chassis.sub_position(cs=0, freq=20, callback=self._on_pos)
                 r.chassis.sub_attitude(freq=20, callback=self._on_atti)
