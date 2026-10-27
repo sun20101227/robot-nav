@@ -56,6 +56,7 @@
 - `sim_acceptance.py` 必须用 `operator:=false`（测试自己发锁心跳）；用 `operator:=true` 时网关默认 LOCKED，会锁住遥控/Nav2（首轮 5/8 即此原因）。
 - `operator:=false` 重跑已通过 **6/8**：传感器、遥控 0.22 m、松手停车、锁停优先、无心跳停车、Nav2 到位（status=4，误差 0.10 m，23 s）。在碰撞监控测试阶段 SSH 断开，板子随后完全失联（约 5 分钟未恢复）。
 - 结论：**A2 未完成**；最后的碰撞监控/外廓速度两项未取得输出。该板在软件渲染 Gazebo 下高负载失联，不适合跑仿真；应在 PC/WSL 上跑 A2。板子需人工断电重启（机器人服务已 enable，恢复后会自动拉起；sim 容器是 `--rm`，不会自启）。
+- PC/WSL 完整跑法与期望的 8/8、20/20 见 [a2-pc-simulation.md](a2-pc-simulation.md)。
 
 ### 固件与助手
 
