@@ -1,0 +1,9 @@
+# Keep the build context small. Be conservative: only patterns that cannot hide files the image needs
+# (ros2/src, including yachiyo_operator/web and yachiyo_bringup/config, must stay in the context).
+.git
+.docs-env
+.tools
+*.pdf
+*.zip
+*.tar
+*.tar.gz

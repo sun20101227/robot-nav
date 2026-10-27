@@ -244,7 +244,7 @@ class Authority:
             self.robot.cancel()
             self.start_pending = False
             if not self.stop_requested:
-                self.message = f"下位机已停止运行（{s.get('mcuText') or mcu}）；需人工清锁、滑动启动并按车上启动按钮"
+                self.message = f"下位机已停止运行（{s.get('mcuText') or mcu}）；需人工清锁、滑动启动并在车上屏按启动"
                 self._log("mcu-lock", self.message)
         if self.prev_nav is not None and nav != self.prev_nav:
             if nav == "SUCCEEDED":
@@ -258,7 +258,7 @@ class Authority:
             self.start_pending = False
             if self.target is not None:
                 self.robot.navigate(self.target[0], self.target[1], self.target_yaw)
-                self.message = "已按车上启动按钮，开始导航"
+                self.message = "已在车上屏启动，开始导航"
                 self._log("navigate", "开始导航")
             else:
                 self.message = "已启动，可按住摇杆遥控"
@@ -331,7 +331,7 @@ class Authority:
                     raise AuthorityError(422, "目标应为两个有限坐标")
                 self._require_clear(p, 422)
                 self.target, self.target_yaw = p, (_num(args[1]) if len(args) == 2 else None)
-                self.message = "目标已选择；滑动启动后按车上启动按钮"
+                self.message = "目标已选择；滑动启动后在车上屏按启动"
             elif action in ("plan", "start"):
                 # The old page sends plan then a slide start; both lead to "arm, then the physical button".
                 if action == "start" and ident.role == "remote" and args != ["slide-confirmed"]:
@@ -342,7 +342,7 @@ class Authority:
                     no_args()
                     if self.target is None:
                         raise AuthorityError(409, "请先在地图上选择目标")
-                    self.message = "目标已就绪；滑动启动后按车上启动按钮"
+                    self.message = "目标已就绪；滑动启动后在车上屏按启动"
                 else:
                     if snap.get("mcuState") == "RUNNING":
                         if self.target is None:
@@ -354,7 +354,7 @@ class Authority:
                         if not ok:
                             raise AuthorityError(409, f"下位机拒绝：{msg}")
                         self.start_pending = True
-                        self.message = "请按车上的启动按钮（只能在车上启动）"
+                        self.message = "请在车上屏按启动（只能在车上启动）"
             elif action == "startManual":
                 no_args()
                 if snap.get("mcuState") != "RUNNING":
@@ -363,15 +363,26 @@ class Authority:
                         raise AuthorityError(409, f"下位机拒绝：{msg}")
                     self.target = None
                     self.start_pending = True
-                    self.message = "请按车上的启动按钮，然后按住摇杆遥控"
+                    self.message = "请在车上屏按启动，然后按住摇杆遥控"
                 else:
                     self.message = "可按住摇杆遥控"
+            elif action == "pressStart":
+                # The EP has no physical button; the on-board screen (controller role) is the start input.
+                no_args()
+                if ident.role != "controller":
+                    raise AuthorityError(403, "只有车上屏可以启动")
+                if snap.get("mcuState") != "ARMED":
+                    raise AuthorityError(409, "当前不是待启动状态")
+                ok, msg = self.robot.press_start()
+                if not ok:
+                    raise AuthorityError(409, f"启动失败：{msg}")
+                self.message = "已启动"
             elif action == "manualDrive":
                 if len(args) not in (2, 3) or (len(args) == 3 and _num(args[2]) != 0.0):
                     raise AuthorityError(422, "手动指令应为 [前后速度, 角速度]；四驱不能横移")
                 vx, w = _num(args[0]), _num(args[1])
                 if snap.get("mcuState") != "RUNNING":
-                    raise AuthorityError(409, "下位机未运行：请先清锁、滑动启动并按车上启动按钮")
+                    raise AuthorityError(409, "下位机未运行：请先清锁、滑动启动并在车上屏按启动")
                 self.robot.cancel()
                 self.robot.teleop(max(-self.MAX_TELEOP_MPS, min(self.MAX_TELEOP_MPS, vx)),
                                   max(-self.MAX_TELEOP_RADPS, min(self.MAX_TELEOP_RADPS, w)))
@@ -385,7 +396,7 @@ class Authority:
                 self.pending_goal = None
                 self._require_clear(g.target, 409)       # the map may have changed since the proposal
                 self.target, self.target_yaw = list(g.target), None
-                self.message = "已采纳助手提案；滑动启动后按车上启动按钮"
+                self.message = "已采纳助手提案；滑动启动后在车上屏按启动"
             elif action == "openPairing":
                 no_args()
                 if now < self.pair_cooldown_until:

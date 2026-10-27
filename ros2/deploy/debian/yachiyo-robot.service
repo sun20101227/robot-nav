@@ -1,0 +1,25 @@
+[Unit]
+Description=Yachiyo robot stack in Docker (RoboMaster EP base, LD19, EKF, Nav2, operator gateway on :8766)
+After=network-online.target docker.service
+Wants=network-online.target
+Requires=docker.service
+# Give up after 5 crashes in 2 minutes instead of looping; `systemctl reset-failed yachiyo-robot` re-arms it.
+StartLimitIntervalSec=120
+StartLimitBurst=5
+
+[Service]
+Type=exec
+User=root
+EnvironmentFile=/etc/yachiyo/robot.env
+ExecStart=/opt/yachiyo/run_robot_container.sh
+ExecStop=-/usr/bin/docker stop --signal SIGINT ${YACHIYO_CONTAINER}
+# A restart comes back LOCKED (gateway) and EP link loss locks the base: nothing moves until a person
+# clears, slides to start and presses the button on the car.
+Restart=always
+RestartSec=5
+# SIGINT lets ros2 launch shut the nodes down; the gateway's last act is a lock-stop.
+KillSignal=SIGINT
+TimeoutStopSec=30
+
+[Install]
+WantedBy=multi-user.target

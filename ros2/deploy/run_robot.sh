@@ -12,6 +12,7 @@ source "$YACHIYO_WS/install/setup.bash"
 set -u
 export ROS_AUTOMATIC_DISCOVERY_RANGE="${ROS_AUTOMATIC_DISCOVERY_RANGE:-LOCALHOST}"
 export ROS_DOMAIN_ID="${ROS_DOMAIN_ID:-42}"
-exec ros2 launch yachiyo_bringup robot.launch.py \
-  port:="${ESP32_PORT:-/dev/esp32}" lidar_port:="${LIDAR_PORT:-/dev/ld19}" \
-  nav:="${NAV:-true}" operator_hosts:="${OPERATOR_HOSTS:-auto}"
+ARGS=(conn_type:="${RM_CONN:-rndis}" lidar_port:="${LIDAR_PORT:-/dev/ld19}" nav:="${NAV:-true}"
+      operator_hosts:="${OPERATOR_HOSTS:-auto}")
+[ -n "${RM_SN:-}" ] && ARGS+=(sn:="${RM_SN}")
+exec ros2 launch yachiyo_bringup robot.launch.py "${ARGS[@]}"

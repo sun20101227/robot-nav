@@ -21,7 +21,7 @@ for unit in yachiyo-robot yachiyo-bag; do
   systemctl is-active --quiet "$unit" && pass "$unit running" || fail "$unit not running (journalctl -u $unit -n 50)"
 done
 
-for dev in "${ESP32_PORT:-/dev/esp32}" "${LIDAR_PORT:-/dev/ld19}"; do
+for dev in "${LIDAR_PORT:-/dev/ld19}"; do
   if [ -e "$dev" ]; then pass "$dev -> $(readlink -f "$dev")"; else warn "$dev absent (device unplugged, or a different USB chip: see 99-yachiyo-serial.rules)"; fi
 done
 

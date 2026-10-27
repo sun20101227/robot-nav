@@ -2,7 +2,7 @@
 
 Publishes   operator_lock (std_msgs/Bool, 10 Hz heartbeat; twist_mux locks when it stops, so a dead gateway stops
             the car), cmd_vel_teleop (TwistStamped, only while a phone holds the stick)
-Calls       esp32_bridge/clear, esp32_bridge/arm, esp32_bridge/stop (std_srvs/Trigger); Nav2 navigate_to_pose
+Calls       base/clear, base/arm, base/stop, base/press_start (std_srvs/Trigger); Nav2 navigate_to_pose
 Reads       diagnostics (bridge state), TF map->base_link, plan, map or global_costmap/costmap, cmd_vel,
             collision_monitor_state, range/*, scan
 Serves      the web pages and the HTTP API (yachiyo_operator.http_api) on `bind`:`port`
@@ -63,7 +63,7 @@ class OperatorGateway(Node):
             hosts = LocalHosts(port, [h for h in hosts if h != "auto"])
         data_dir = os.path.expanduser(self.declare_parameter("data_dir", "~/.local/share/yachiyo_operator").value)
         web_dir = self.declare_parameter("web_dir", "").value or os.path.join(get_package_share_directory("yachiyo_operator"), "web")
-        self.bridge = self.declare_parameter("bridge", "esp32_bridge").value
+        self.bridge = self.declare_parameter("bridge", "base").value
 
         self.cb = ReentrantCallbackGroup()
         self.data_lock = threading.Lock()
@@ -132,6 +132,9 @@ class OperatorGateway(Node):
 
     def arm(self):
         return self._call("arm")
+
+    def press_start(self):
+        return self._call("press_start")
 
     def teleop(self, vx, w):
         t = TwistStamped()
@@ -209,7 +212,7 @@ class OperatorGateway(Node):
                 return self.map_cache
             g = self.grid
             view = {"revision": self.map_revision, "source": self.grid_source,
-                    "robot": {"lengthM": 0.50, "widthM": 0.40, "axleFromRearM": 0.25, "envelopeRadiusM": 0.35},
+                    "robot": {"lengthM": 0.32, "widthM": 0.24, "axleFromRearM": 0.16, "envelopeRadiusM": 0.35},
                     "manualEnabled": True}
             if g is not None:
                 info = g.info

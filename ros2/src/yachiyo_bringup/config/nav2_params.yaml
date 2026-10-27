@@ -3,7 +3,7 @@
 # |v| + |w|*R <= 0.10 m/s (R ~ 0.35 m); the ESP32 enforces it again regardless.
 # Sensors: front LD19 lidar (/scan) + 8 ultrasonics (4 rear, 2 per side).
 # Velocity chain: controller -> cmd_vel_nav -> velocity_smoother -> cmd_vel_nav_smoothed -> twist_mux (+ teleop, lock)
-#                 -> cmd_vel_muxed -> collision_monitor -> cmd_vel -> esp32_bridge (real) / Gazebo (sim).
+#                 -> cmd_vel_muxed -> collision_monitor -> cmd_vel -> robomaster_base (real) / Gazebo (sim).
 # Without SLAM running, map -> odom is a static identity and both costmaps are rolling windows (lidar + ultrasonics);
 # with slam_toolbox (sim.launch.py slam:=true) the map frame comes from SLAM.
 
@@ -84,8 +84,8 @@ local_costmap:
       width: 4
       height: 4
       resolution: 0.05
-      footprint: "[[0.26, 0.23], [0.26, -0.23], [-0.26, -0.23], [-0.26, 0.23]]"
-      plugins: ["obstacle_layer", "range_layer", "inflation_layer"]
+      footprint: "[[0.16, 0.12], [0.16, -0.12], [-0.16, -0.12], [-0.16, 0.12]]"
+      plugins: ["obstacle_layer", "inflation_layer"]
       obstacle_layer:
         plugin: "nav2_costmap_2d::ObstacleLayer"
         enabled: True
@@ -101,15 +101,6 @@ local_costmap:
           obstacle_max_range: 5.0
           obstacle_min_range: 0.0
           max_obstacle_height: 2.0
-      range_layer:
-        plugin: "nav2_costmap_2d::RangeSensorLayer"
-        topics: ["/range/BLC", "/range/BL", "/range/BR", "/range/BRC", "/range/RF", "/range/RB", "/range/LB", "/range/LF"]
-        input_sensor_type: ALL
-        clear_on_max_reading: true
-        phi: 1.2
-        inflate_cone: 1.0
-        clear_threshold: 0.2
-        mark_threshold: 0.8
       inflation_layer:
         plugin: "nav2_costmap_2d::InflationLayer"
         cost_scaling_factor: 3.0
@@ -128,8 +119,8 @@ global_costmap:
       height: 24
       resolution: 0.05
       track_unknown_space: false
-      footprint: "[[0.26, 0.23], [0.26, -0.23], [-0.26, -0.23], [-0.26, 0.23]]"
-      plugins: ["obstacle_layer", "range_layer", "inflation_layer"]
+      footprint: "[[0.16, 0.12], [0.16, -0.12], [-0.16, -0.12], [-0.16, 0.12]]"
+      plugins: ["obstacle_layer", "inflation_layer"]
       obstacle_layer:
         plugin: "nav2_costmap_2d::ObstacleLayer"
         enabled: True
@@ -145,15 +136,6 @@ global_costmap:
           obstacle_max_range: 5.0
           obstacle_min_range: 0.0
           max_obstacle_height: 2.0
-      range_layer:
-        plugin: "nav2_costmap_2d::RangeSensorLayer"
-        topics: ["/range/BLC", "/range/BL", "/range/BR", "/range/BRC", "/range/RF", "/range/RB", "/range/LB", "/range/LF"]
-        input_sensor_type: ALL
-        clear_on_max_reading: true
-        phi: 1.2
-        inflate_cone: 1.0
-        clear_threshold: 0.2
-        mark_threshold: 0.8
       inflation_layer:
         plugin: "nav2_costmap_2d::InflationLayer"
         cost_scaling_factor: 3.0
@@ -243,13 +225,5 @@ collision_monitor:
       visualize: True
       polygon_pub_topic: "polygon_slowdown"
       enabled: True
-    observation_sources: ["scan", "sonar_BLC", "sonar_BL", "sonar_BR", "sonar_BRC", "sonar_RF", "sonar_RB", "sonar_LB", "sonar_LF"]
+    observation_sources: ["scan"]
     scan: {type: "scan", topic: "scan", min_height: 0.0, max_height: 1.0, enabled: True}
-    sonar_BLC: {type: "range", topic: "range/BLC", obstacles_angle: 0.05, enabled: True}
-    sonar_BL: {type: "range", topic: "range/BL", obstacles_angle: 0.05, enabled: True}
-    sonar_BR: {type: "range", topic: "range/BR", obstacles_angle: 0.05, enabled: True}
-    sonar_BRC: {type: "range", topic: "range/BRC", obstacles_angle: 0.05, enabled: True}
-    sonar_RF: {type: "range", topic: "range/RF", obstacles_angle: 0.05, enabled: True}
-    sonar_RB: {type: "range", topic: "range/RB", obstacles_angle: 0.05, enabled: True}
-    sonar_LB: {type: "range", topic: "range/LB", obstacles_angle: 0.05, enabled: True}
-    sonar_LF: {type: "range", topic: "range/LF", obstacles_angle: 0.05, enabled: True}

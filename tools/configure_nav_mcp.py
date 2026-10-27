@@ -19,7 +19,9 @@ _SPEC.loader.exec_module(_client)
 def build_config(python, url, token_file, allow_hardware=False):
     """Resolve launch paths independently of the consumer's working directory."""
     _client.parse_url(url)
-    python = Path(python).expanduser().resolve()
+    # Do not resolve symlinks here: a venv's bin/python is a symlink to the system interpreter, and resolving it
+    # would drop the venv's site-packages (where the MCP SDK is installed). Only make the path absolute.
+    python = Path(python).expanduser().absolute()
     token_file = Path(token_file).expanduser().resolve()
     return {"mcp_servers": {"robot-navigation": {
         "command": str(python),

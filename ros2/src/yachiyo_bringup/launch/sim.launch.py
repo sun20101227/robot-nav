@@ -27,7 +27,12 @@ def generate_launch_description():
         Command(["xacro ", os.path.join(description, "urdf", "yachiyo.urdf.xacro"), " sim:=true lidar:=", LaunchConfiguration("lidar")]),
         value_type=str)
     port = LaunchConfiguration("operator_port")
-    gz_args = PythonExpression(["'-r -v 2 ' + ('' if '", gui, "' == 'true' else '-s ') + '", world, "'"])
+    render_engine = LaunchConfiguration("render_engine")
+    # Headless servers still initialise rendering for camera/lidar sensors. OGRE2 picks an EGL device and crashes
+    # when LIBGL_ALWAYS_SOFTWARE is forced; allow choosing ogre/ogre2 and pass --headless-rendering instead.
+    gz_args = PythonExpression([
+        "'-r -v 2 ' + ('' if '", gui, "' == 'true' else '-s --headless-rendering --render-engine-server ",
+        render_engine, " ') + '", world, "'"])
 
     return LaunchDescription([
         DeclareLaunchArgument("world", default_value=os.path.join(bringup, "worlds", "test_hall.sdf")),
@@ -35,6 +40,7 @@ def generate_launch_description():
         DeclareLaunchArgument("nav", default_value="true"),
         DeclareLaunchArgument("lidar", default_value="true"),
         DeclareLaunchArgument("slam", default_value="false"),
+        DeclareLaunchArgument("render_engine", default_value="ogre2"),
         DeclareLaunchArgument("x", default_value="1.5"),
         DeclareLaunchArgument("y", default_value="4.0"),
         DeclareLaunchArgument("yaw", default_value="0.0"),

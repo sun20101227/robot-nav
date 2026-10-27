@@ -80,6 +80,7 @@ $('stop').addEventListener('click', async () => {
 $('clear').addEventListener('click', () => send('clearFaults').catch(() => {}));
 $('pause').addEventListener('click', () => send('pause').catch(() => {}));
 $('goal-accept').addEventListener('click', () => state?.pendingGoal && send('acceptGoal', [state.pendingGoal.id]).catch(() => {}));
+$('car-start').addEventListener('click', () => send('pressStart').catch(() => {}));
 $('sim-press').addEventListener('click', () => api('/api/sim', { method: 'POST', token, body: { name: 'pressStart' } }).then(d => { state = d; render(); }, e => flash(e.message)));
 
 // ---------- slide to start ----------
@@ -157,6 +158,8 @@ function render() {
   if (goal) { $('goal-text').textContent = `(${goal.target[0].toFixed(2)}, ${goal.target[1].toFixed(2)})，剩余 ${Math.ceil(goal.remainingMs / 1000)} 秒`; $('goal-accept').disabled = !holding; }
   const controller = state.you?.role === 'controller';
   $('controller-tools').classList.toggle('hidden', !controller);
+  $('car-start').classList.toggle('hidden', !controller);
+  $('car-start').disabled = !(holding && nav.mcuState === 'ARMED');
   $('sim-tools').classList.toggle('hidden', !(controller && state.mode === 'network-simulation'));
   if (controller) {
     $('pair-code-show').textContent = state.pairing?.code || '';
