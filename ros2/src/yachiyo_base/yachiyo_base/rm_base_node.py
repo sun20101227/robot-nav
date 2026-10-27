@@ -161,6 +161,7 @@ class RmBase(Node):
         self.max_yaw = float(self.declare_parameter("max_yaw_radps", 0.30).value)
         self.radius = float(self.declare_parameter("envelope_radius_m", 0.35).value)
         self.cmd_timeout = float(self.declare_parameter("cmd_timeout_s", 0.30).value)
+        self.idle_rate = float(self.declare_parameter("idle_rate_hz", 5.0).value)
         rate = float(self.declare_parameter("rate_hz", 20.0).value)
         conn = str(self.declare_parameter("conn_type", "rndis").value)
         sn = str(self.declare_parameter("sn", "").value)
@@ -173,6 +174,7 @@ class RmBase(Node):
         self._vel_ref = None
         self._twist = (0.0, 0.0, 0.0)
         self._wz = 0.0
+        self._last_zero = -10.0
 
         self.odom_pub = self.create_publisher(Odometry, "odom", 10)
         self.imu_pub = self.create_publisher(Imu, "imu/data", qos_profile_sensor_data)
@@ -235,7 +237,11 @@ class RmBase(Node):
                 vx, wz = vx * scale, wz * scale
             self.link.drive(vx, wz)
         elif link_ok:
-            self.link.drive(0.0, 0.0)
+            # Idle/locked: keep the EP's own drive timeout refreshed without creating a timer on every tick.
+            now = time.monotonic()
+            if now - self._last_zero >= 1.0 / max(1.0, self.idle_rate):
+                self.link.drive(0.0, 0.0)
+                self._last_zero = now
 
         self._publish_odom()
         self._publish_imu()
