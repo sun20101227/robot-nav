@@ -23,6 +23,7 @@
 | `compileall` 全部 ROS Python 源 | 通过 |
 | `hadolint` Dockerfile | 0 告警（DL3008 已按镜像滚动策略忽略） |
 | `shellcheck -x` 新增部署脚本 | 0 告警 |
+| 其余 Python 单测 | `test_nav_mcp` 23、`test_nav_capabilities` 8、`test_nav_stdio` 5、`test_configure_nav_mcp` 10、`test_m10_client` 42（1 项 POSIX 权限跳过）全部通过 |
 
 ### 实体香橙派执行结果
 
