@@ -3,7 +3,7 @@ import math
 
 import pytest
 
-from yachiyo_base.rm_util import calibrate, tof_m
+from yachiyo_base.rm_util import calibrate, choose_conn, tof_m
 
 
 def test_tof_valid_and_invalid():
@@ -22,3 +22,9 @@ def test_calibrate_flips_and_scales():
     assert vx == pytest.approx(-0.2)
     assert vy == pytest.approx(0.15)
     assert wz == pytest.approx(-0.15)
+
+
+def test_choose_conn_prefers_usb_then_ap_then_sta():
+    assert choose_conn(True, True) == "rndis"
+    assert choose_conn(False, True) == "ap"
+    assert choose_conn(False, False) == "sta"

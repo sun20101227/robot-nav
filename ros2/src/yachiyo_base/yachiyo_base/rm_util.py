@@ -15,3 +15,12 @@ def calibrate(vx, vy, wz, invert_vx=False, invert_wz=False, svx=1.0, svy=1.0, sw
     return (vx * svx * (-1.0 if invert_vx else 1.0),
             vy * svy,
             wz * swz * (-1.0 if invert_wz else 1.0))
+
+
+def choose_conn(has_usb, ap_reachable):
+    """Pick a connection for RM_CONN=auto: USB first, then the EP hotspot, then the router."""
+    if has_usb:
+        return "rndis"
+    if ap_reachable:
+        return "ap"
+    return "sta"

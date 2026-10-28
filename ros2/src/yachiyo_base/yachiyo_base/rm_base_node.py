@@ -8,6 +8,8 @@ The EP's own controller stops the motors if no drive_speed arrives for the timeo
 so a dead node/Pi does not leave the chassis driving.
 """
 import math
+import os
+import socket
 import threading
 import time
 
@@ -21,7 +23,7 @@ from diagnostic_msgs.msg import DiagnosticArray, DiagnosticStatus, KeyValue
 from std_srvs.srv import Trigger
 
 from .rm_safety import SafetyState, TEXT, RUNNING
-from .rm_util import calibrate, tof_m
+from .rm_util import calibrate, choose_conn, tof_m
 
 
 def _clamp(v, lo, hi):
@@ -96,6 +98,15 @@ class EpLink:
             self._bat = float(percent)
             self._last_bat = time.monotonic()
 
+    @staticmethod
+    def _ap_reachable(timeout=0.5):
+        try:
+            s = socket.create_connection(("192.168.2.1", 20020), timeout=timeout)
+            s.close()
+            return True
+        except OSError:
+            return False
+
     def _run(self):
         while not self._stop:
             try:
@@ -105,12 +116,16 @@ class EpLink:
                 if self.ip:
                     # STA discovery (UDP 45678) can be blocked on some networks; a fixed IP skips it.
                     rm_config.ROBOT_IP_STR = self.ip
+                conn_type = self.conn_type
+                if conn_type == "auto":
+                    conn_type = choose_conn(os.path.exists("/sys/class/net/usb0"), self._ap_reachable())
+                    self._log.info(f"RM_CONN=auto -> {conn_type}")
                 r = rm_robot.Robot()
                 # The SDK compares conn_type with `is`; a ROS parameter string is a different object, so map it
                 # to the SDK's own constants or every branch falls through (proxy_addr unbound).
                 selected = {"ap": rm_conn.CONNECTION_WIFI_AP,
                             "sta": rm_conn.CONNECTION_WIFI_STA,
-                            "rndis": rm_conn.CONNECTION_USB_RNDIS}.get(self.conn_type, self.conn_type)
+                            "rndis": rm_conn.CONNECTION_USB_RNDIS}.get(conn_type, conn_type)
                 if not r.initialize(conn_type=selected, sn=self.sn):
                     raise RuntimeError("SDK initialize 返回失败")
                 r.chassis.sub_position(cs=0, freq=20, callback=self._on_pos)

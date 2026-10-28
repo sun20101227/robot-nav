@@ -32,7 +32,7 @@ journalctl -u yachiyo-robot -f
 - **RoboMaster SDK 随镜像内置**：`ros2/third_party/robomaster-sdk`（官方 0.1.1.68，`media.py` 替换为 stub，避开 x86_64-only 的 `libmedia_codec.so`）。当前只支持底盘/传感器，不支持相机/音频。
 - 服务：`yachiyo-robot.service`（host network/IPC，挂载 `/dev`，只放行串口主设备号）、`yachiyo-bag.service`。
 - 配置：`/etc/yachiyo/robot.env`（首次安装生成，不覆盖）。新增：
-  - `RM_CONN=rndis`（默认，USB）/ `ap`（EP Wi-Fi 直连）/ `sta`（组网）
+  - `RM_CONN=rndis`（默认，USB）/ `ap`（EP Wi-Fi 直连）/ `sta`（组网）/ `auto`（依次尝试 USB → AP → STA）
   - `RM_SN=`（可选，多台 EP 时指定序列号）
   - `RM_IP=`（可选，`sta` 模式固定 EP IP，跳过 UDP 45678 广播发现）
 - 串口别名只剩 `/dev/ld19`；EP 是 RNDIS 网卡（`usb0`，`192.168.42.x`），不是串口。
