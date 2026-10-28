@@ -66,6 +66,8 @@ python3 ros2/tools/ep_probe.py --conn auto --duration 5
 
 完整上机流程（开机、模式、标定、ToF 映射、安全验证）见 [EP 上机接入清单](../docs/ep-bringup.md)。
 
+本机/CI 还有一层软件在环测试：`ros2/src/yachiyo_base/test/test_node_sil.py` 用假 rclpy + 假 SDK 实例化真实 `RmBase`，验证 /odom、ToF、电池、启动流程和低电量/倾斜锁停，不需要 ROS 或 EP。
+
 无 EP 硬件时验新节点：容器内
 
 ```bash

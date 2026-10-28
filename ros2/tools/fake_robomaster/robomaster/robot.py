@@ -90,7 +90,7 @@ class _Battery:
 
     def _emit(self):
         while True:
-            time.sleep(1.0)
+            time.sleep(0.2)
             if self._cb:
                 self._cb(87)
 
