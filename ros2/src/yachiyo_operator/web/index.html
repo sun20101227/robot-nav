@@ -43,6 +43,7 @@
     <div class="row" data-gap-bottom>
       <button id="acquire" class="primary" type="button">申请控制</button>
       <button id="release" type="button">交还控制</button>
+      <button id="reloc" type="button">重定位</button>
       <span class="muted grow" id="target-text">点地图选目标</span>
     </div>
     <canvas id="map" width="600" height="480" aria-label="地图"></canvas>
@@ -60,9 +61,18 @@
 
   <div id="manual" class="panel">
     <h2>手动遥控（按住才走，松手即停）</h2>
-    <div class="row"><button id="manual-start" type="button">进入手动遥控</button></div>
+    <div class="row"><button id="manual-start" type="button">进入手动遥控</button><span id="manual-state" class="muted grow"></span></div>
     <div id="joy" class="joy" data-gap><div class="stick"></div></div>
-    <p class="muted">摇杆上下：前进后退；左右：转向。四驱不能横移；外廓速度不超过 0.10 m/s。</p>
+    <div class="row turn">
+      <button id="turn-left" class="hold" type="button">↺ 左转</button>
+      <button id="turn-right" class="hold" type="button">右转 ↻</button>
+    </div>
+    <div class="row" data-gap>
+      <span class="muted">电量 <b id="bat">—</b></span>
+      <span class="muted grow">位置 <b id="pose">—</b></span>
+      <span class="muted">朝向 <b id="yaw">—</b></span>
+    </div>
+    <p class="muted">摇杆上下：前进后退；左右：横移（EP 麦轮）。转向用下面的按钮。外廓速度不超过 0.10 m/s。</p>
   </div>
 
   <div id="controller-tools" class="panel hidden">

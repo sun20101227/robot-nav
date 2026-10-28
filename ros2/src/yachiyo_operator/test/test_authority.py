@@ -50,11 +50,14 @@ class FakeRobot:
         self.mcu = "RUNNING"
         return True, "ok"
 
-    def teleop(self, vx, w):
-        self.calls.append(("teleop", vx, w))
+    def teleop(self, vx, w, vy=0.0):
+        self.calls.append(("teleop", vx, w, vy))
 
     def navigate(self, x, y, yaw):
         self.calls.append(("navigate", x, y, yaw)); self.nav = "NAVIGATING"
+
+    def set_initial_pose(self, x, y, yaw):
+        self.calls.append(("set_initial_pose", x, y, yaw))
 
     def cancel(self):
         self.calls.append(("cancel",))
@@ -140,6 +143,16 @@ class AuthorityTests(unittest.TestCase):
             s.do("heartbeat")
         self.assertEqual(e.exception.status, 409)
 
+    def test_initial_pose_is_validated_and_forwarded(self):
+        a, r, _ = make()
+        s = Session(a, a.identify(C))
+        s.do("setInitialPose", 1.5, -2.0, 0.5)
+        self.assertEqual(r.calls[-1], ("set_initial_pose", 1.5, -2.0, 0.5))
+        with self.assertRaises(AuthorityError):
+            s.do("setInitialPose", 1.0, 2.0)                    # x, y, yaw are all required
+        with self.assertRaises(AuthorityError):
+            s.do("setInitialPose", 1.0, 2.0, float("nan"))
+
     def test_start_needs_slide_then_the_physical_button(self):
         a, r, clk = make()
         phone = self._pair(a, clk)
@@ -207,11 +220,12 @@ class AuthorityTests(unittest.TestCase):
         self.assertEqual(e.exception.status, 409, "not running yet")
         s.do("startManual"); r.press_button(); a.tick()
         s.do("manualDrive", 0.5, -2.0)
-        self.assertEqual(r.calls[-1], ("teleop", 0.10, -0.30))
+        self.assertEqual(r.calls[-1], ("teleop", 0.10, -0.28, 0.0))
         s.do("manualDrive", 0.05, 0.1, 0)
-        with self.assertRaises(AuthorityError) as e:
-            s.do("manualDrive", 0.05, 0.1, 0.05)  # lateral: skid-steer cannot
-        self.assertEqual(e.exception.status, 422)
+        s.do("manualDrive", 0.05, 0.1, 0.05)   # the EP can strafe; manual teleop forwards vy
+        self.assertEqual(r.calls[-1], ("teleop", 0.05, 0.1, 0.05))
+        s.do("manualDrive", 0.5, -2.0, 2.0)    # every axis is clamped to its own cap
+        self.assertEqual(r.calls[-1], ("teleop", 0.10, -0.28, 0.10))
 
     def test_soft_stop_without_lease_and_observer_cannot(self):
         a, r, _ = make()

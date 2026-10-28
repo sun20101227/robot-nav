@@ -10,6 +10,7 @@ Serves      the web pages and the HTTP API (yachiyo_operator.http_api) on `bind`
 Leases, pairing and the start rule (slide on the phone, then the physical button on the car) live in core.py.
 """
 import base64
+import ipaddress
 import math
 import os
 import threading
@@ -25,7 +26,7 @@ from rclpy.qos import QoSProfile, DurabilityPolicy, ReliabilityPolicy, qos_profi
 from ament_index_python.packages import get_package_share_directory
 from action_msgs.msg import GoalStatus
 from diagnostic_msgs.msg import DiagnosticArray
-from geometry_msgs.msg import PoseStamped, TwistStamped
+from geometry_msgs.msg import PoseStamped, PoseWithCovarianceStamped, TwistStamped
 from nav_msgs.msg import OccupancyGrid, Path
 from nav2_msgs.action import NavigateToPose
 from nav2_msgs.msg import CollisionMonitorState
@@ -50,12 +51,23 @@ def yaw_of(q):
     return math.atan2(2 * (q.w * q.z + q.x * q.y), 1 - 2 * (q.y * q.y + q.z * q.z))
 
 
+def _loopback(bind):
+    try:
+        return ipaddress.ip_address(str(bind)).is_loopback
+    except ValueError:
+        return False
+
+
 class OperatorGateway(Node):
     def __init__(self):
         super().__init__("operator_gateway")
         self.simulation = bool(self.declare_parameter("simulation", False).value)
         bind = self.declare_parameter("bind", "127.0.0.1").value
         port = int(self.declare_parameter("port", 8766).value)
+        if not _loopback(bind):
+            # The API is plain HTTP with bearer tokens: anyone on the same network can read them.
+            self.get_logger().warn(
+                f"操作网关绑定 {bind}:{port}，页面与令牌走明文 HTTP；仅限隔离网络，或改用 bind:=127.0.0.1 + SSH 隧道")
         # Comma-separated host:port values the pages may be opened with (the Host header is checked). "auto" adds this
         # machine's own name, name.local and IPv4 addresses on the gateway's port (the Pi on DHCP needs no setup).
         hosts = [h.strip() for h in self.declare_parameter("allowed_hosts", "127.0.0.1:8766,localhost:8766").value.split(",") if h.strip()]
@@ -87,6 +99,7 @@ class OperatorGateway(Node):
 
         self.lock_pub = self.create_publisher(Bool, "operator_lock", 10)
         self.teleop_pub = self.create_publisher(TwistStamped, "cmd_vel_teleop", 10)
+        self.initial_pose_pub = self.create_publisher(PoseWithCovarianceStamped, "initialpose", 10)
         self.triggers = {n: self.create_client(Trigger, f"{self.bridge}/{n}", callback_group=self.cb)
                         for n in ("clear", "arm", "stop", "press_start")}
         self.nav = ActionClient(self, NavigateToPose, "navigate_to_pose", callback_group=self.cb)
@@ -104,7 +117,9 @@ class OperatorGateway(Node):
             self.create_subscription(Range, f"range/{n}", lambda m, n=n: self._on_range(n, m), qos_profile_sensor_data)
 
         self.authority = Authority(self, Credentials.load_or_create(data_dir), lambda: int(time.monotonic() * 1000),
-                                   simulation=self.simulation)
+                                   simulation=self.simulation,
+                                   max_teleop_mps=float(self.declare_parameter("max_teleop_mps", 0.10).value),
+                                   max_teleop_radps=float(self.declare_parameter("max_teleop_radps", 0.28).value))
         # Own groups: a slow bridge service call inside the authority lock must not delay the lock heartbeat.
         self.create_timer(0.1, self._heartbeat, callback_group=MutuallyExclusiveCallbackGroup())
         self.create_timer(0.05, self.authority.tick, callback_group=MutuallyExclusiveCallbackGroup())
@@ -136,13 +151,26 @@ class OperatorGateway(Node):
     def press_start(self):
         return self._call("press_start")
 
-    def teleop(self, vx, w):
+    def teleop(self, vx, w, vy=0.0):
         t = TwistStamped()
         t.header.stamp = self.get_clock().now().to_msg()
         t.header.frame_id = "base_link"
-        t.twist.linear.x, t.twist.angular.z = float(vx), float(w)
+        t.twist.linear.x, t.twist.linear.y, t.twist.angular.z = float(vx), float(vy), float(w)
         self.teleop_pub.publish(t)
         self.last_teleop = time.monotonic()
+
+    def set_initial_pose(self, x, y, yaw):
+        """Feed AMCL a coarse pose after someone puts the car down (map_mode:=localization)."""
+        m = PoseWithCovarianceStamped()
+        m.header.stamp = self.get_clock().now().to_msg()
+        m.header.frame_id = "map"
+        m.pose.pose.position.x, m.pose.pose.position.y = float(x), float(y)
+        m.pose.pose.orientation.z = math.sin(float(yaw) / 2.0)
+        m.pose.pose.orientation.w = math.cos(float(yaw) / 2.0)
+        m.pose.covariance[0] = 0.25        # 0.5 m sigma in x
+        m.pose.covariance[7] = 0.25        # 0.5 m sigma in y
+        m.pose.covariance[35] = 0.0685     # about 15 degrees in yaw
+        self.initial_pose_pub.publish(m)
 
     def navigate(self, x, y, yaw):
         if not self.nav.server_is_ready():

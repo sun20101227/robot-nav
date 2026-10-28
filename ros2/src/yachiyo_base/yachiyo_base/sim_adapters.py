@@ -4,7 +4,7 @@ sonar_ranges: Gazebo narrow gpu_lidar "sonar/<name>" (LaserScan) -> "range/<name
               Nearest finite return; no return -> max_range ("nothing within range"). +inf is avoided on purpose:
               Nav2's collision monitor treats an out-of-range reading as invalid data and stops the robot.
 cmd_vel_unstamp: "cmd_vel" (TwistStamped, after collision_monitor) -> "cmd_vel_gz" (Twist) for ros_gz_bridge.
-                 With emulate_mcu:=true it also plays the ESP32 for the operator gateway: the same services and
+                 With emulate_mcu:=true it also plays the base controller for the operator gateway: the same services and
                  diagnostics as base (LOCKED -> clear -> IDLE -> arm -> ARMED -> start button -> RUNNING;
                  stop -> LOCKED), plus base/press_start standing in for the physical button. Motion is only
                  passed through while RUNNING.
@@ -18,6 +18,8 @@ from diagnostic_msgs.msg import DiagnosticArray, DiagnosticStatus, KeyValue
 from geometry_msgs.msg import Twist, TwistStamped
 from sensor_msgs.msg import LaserScan, Range
 from std_srvs.srv import Trigger
+
+from .rm_util import limit_envelope
 
 
 class SonarRanges(Node):
@@ -44,7 +46,7 @@ class SonarRanges(Node):
 
 class CmdVelUnstamp(Node):
     """Stands in for the base controller in simulation: the same 0.3 s command timeout (release = stop), lateral
-    velocity dropped (skid-steer), outline-speed scaling |v| + |w|*R <= limit, and a steady 20 Hz output so the
+    velocity dropped (the base is driven differentially), outline-speed scaling |v| + |w|*R <= limit, and a steady 20 Hz output so the
     Gazebo drive never keeps a stale command."""
 
     def __init__(self):
@@ -116,11 +118,9 @@ class CmdVelUnstamp(Node):
             return
         if (self.last is not None and self.last_time is not None
                 and (self.get_clock().now() - self.last_time).nanoseconds < self.timeout * 1e9):
-            vx, w = self.last.linear.x, self.last.angular.z
-            if math.isfinite(vx) and math.isfinite(w):
-                e = abs(vx) + abs(w) * self.radius
-                k = self.limit / e if e > self.limit else 1.0
-                out.linear.x, out.angular.z = vx * k, w * k
+            vx, vy, w = self.last.linear.x, self.last.linear.y, self.last.angular.z
+            vx, _vy, w, _ = limit_envelope(vx, vy, w, self.limit, self.radius)
+            out.linear.x, out.angular.z = vx, w
         self.pub.publish(out)
 
 

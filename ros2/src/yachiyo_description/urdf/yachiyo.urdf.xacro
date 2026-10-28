@@ -1,22 +1,23 @@
 <?xml version="1.0"?>
-<!-- Every Gazebo sensor sets gz_frame_id: the default scoped name (yachiyo/base_link/...) is not in TF, and Nav2
-     rejects such data (the collision monitor then stops the robot).
-     移动版八千代 validation chassis: four-wheel skid-steer, IMU, front LD19 lidar, 8 ultrasonics (4 rear, 2 per side).
-     All dimensions are placeholders until the chassis is measured (docs/purchase-list-v4). -->
+<!-- DJI RoboMaster EP on the Orange Pi 5 Plus. Dimensions are the EP's nominal size; the LD19 mount and the
+     ToF corner placement are placeholders until measured on the car (docs/ep-bringup.md, step 5.3).
+     Every Gazebo sensor sets gz_frame_id: the default scoped name (yachiyo/base_link/...) is not in TF.
+     Simulation keeps the eight-ultrasonic layout (sim_acceptance.py depends on range/BL and range/LF); the real
+     car gets four ToF links with the same names instead — the two sets never coexist. -->
 <robot name="yachiyo" xmlns:xacro="http://www.ros.org/wiki/xacro">
   <xacro:arg name="sim" default="true"/>
   <xacro:arg name="lidar" default="true"/>
 
-  <xacro:property name="body_l" value="0.50"/>
-  <xacro:property name="body_w" value="0.40"/>
-  <xacro:property name="body_h" value="0.12"/>
-  <xacro:property name="wheel_r" value="0.075"/>
-  <xacro:property name="wheel_w" value="0.04"/>
-  <xacro:property name="wheelbase" value="0.30"/>
-  <xacro:property name="track" value="0.40"/>
+  <xacro:property name="body_l" value="0.32"/>
+  <xacro:property name="body_w" value="0.24"/>
+  <xacro:property name="body_h" value="0.18"/>
+  <xacro:property name="wheel_r" value="0.06"/>
+  <xacro:property name="wheel_w" value="0.03"/>
+  <xacro:property name="wheelbase" value="0.20"/>
+  <xacro:property name="track" value="0.20"/>
   <xacro:property name="clearance" value="0.03"/>
-  <xacro:property name="body_mass" value="8.0"/>
-  <xacro:property name="wheel_mass" value="0.35"/>
+  <xacro:property name="body_mass" value="4.5"/>
+  <xacro:property name="wheel_mass" value="0.15"/>
 
   <xacro:macro name="box_inertia" params="m x y z">
     <inertia ixx="${m*(y*y+z*z)/12}" ixy="0" ixz="0" iyy="${m*(x*x+z*z)/12}" iyz="0" izz="${m*(x*x+y*y)/12}"/>
@@ -54,10 +55,12 @@
       <parent link="base_link"/><child link="${name}_wheel"/>
       <origin xyz="${x} ${y} 0"/><axis xyz="0 1 0"/>
     </joint>
-    <gazebo reference="${name}_wheel">
-      <!-- Rubber on hard floor; mu2 lower so the base can scrub sideways when turning (skid-steer). -->
-      <mu1>1.0</mu1><mu2>0.6</mu2>
-    </gazebo>
+    <xacro:if value="$(arg sim)">
+      <gazebo reference="${name}_wheel">
+        <!-- Rubber on hard floor; mu2 lower so the base can scrub sideways when turning. -->
+        <mu1>1.0</mu1><mu2>0.6</mu2>
+      </gazebo>
+    </xacro:if>
   </xacro:macro>
   <xacro:wheel name="front_left" x="${wheelbase/2}" y="${track/2}"/>
   <xacro:wheel name="front_right" x="${wheelbase/2}" y="${-track/2}"/>
@@ -69,15 +72,18 @@
     <parent link="base_link"/><child link="imu_link"/><origin xyz="0 0 0.02"/>
   </joint>
 
-  <!-- Ultrasonics (protocol channel order): BLC BL BR BRC rear, RF RB right side, LB LF left side.
-       Mounted 0.10 m above the axle (about 0.175 m above ground) so the side beams clear the wheels. -->
-  <xacro:macro name="sonar" params="name x y yaw">
+  <xacro:macro name="range_link" params="name x y yaw">
     <link name="range_${name}"/>
     <joint name="range_${name}_joint" type="fixed">
       <parent link="base_link"/><child link="range_${name}"/>
-      <origin xyz="${x} ${y} 0.10" rpy="0 0 ${yaw}"/>
+      <origin xyz="${x} ${y} 0.08" rpy="0 0 ${yaw}"/>
     </joint>
-    <xacro:if value="$(arg sim)">
+  </xacro:macro>
+
+  <!-- Simulation only: eight ultrasonics (sim_acceptance.py depends on these topic names). -->
+  <xacro:if value="$(arg sim)">
+    <xacro:macro name="sonar" params="name x y yaw">
+      <xacro:range_link name="${name}" x="${x}" y="${y}" yaw="${yaw}"/>
       <gazebo reference="range_${name}">
         <sensor name="sonar_${name}" type="gpu_lidar">
           <topic>/yachiyo/sonar/${name}</topic>
@@ -93,21 +99,32 @@
           <always_on>1</always_on>
         </sensor>
       </gazebo>
-    </xacro:if>
-  </xacro:macro>
-  <xacro:sonar name="BLC" x="${-body_l/2}" y="${body_w/2}" yaw="${3*pi/4}"/>
-  <xacro:sonar name="BL" x="${-body_l/2}" y="0.08" yaw="${pi}"/>
-  <xacro:sonar name="BR" x="${-body_l/2}" y="-0.08" yaw="${pi}"/>
-  <xacro:sonar name="BRC" x="${-body_l/2}" y="${-body_w/2}" yaw="${-3*pi/4}"/>
-  <xacro:sonar name="RF" x="0.12" y="${-body_w/2}" yaw="${-pi/2}"/>
-  <xacro:sonar name="RB" x="-0.12" y="${-body_w/2}" yaw="${-pi/2}"/>
-  <xacro:sonar name="LB" x="-0.12" y="${body_w/2}" yaw="${pi/2}"/>
-  <xacro:sonar name="LF" x="0.12" y="${body_w/2}" yaw="${pi/2}"/>
+    </xacro:macro>
+    <xacro:sonar name="BLC" x="${-body_l/2}" y="${body_w/2}" yaw="${3*pi/4}"/>
+    <xacro:sonar name="BL" x="${-body_l/2}" y="0.05" yaw="${pi}"/>
+    <xacro:sonar name="BR" x="${-body_l/2}" y="-0.05" yaw="${pi}"/>
+    <xacro:sonar name="BRC" x="${-body_l/2}" y="${-body_w/2}" yaw="${-3*pi/4}"/>
+    <xacro:sonar name="RF" x="0.08" y="${-body_w/2}" yaw="${-pi/2}"/>
+    <xacro:sonar name="RB" x="-0.08" y="${-body_w/2}" yaw="${-pi/2}"/>
+    <xacro:sonar name="LB" x="-0.08" y="${body_w/2}" yaw="${pi/2}"/>
+    <xacro:sonar name="LF" x="0.08" y="${body_w/2}" yaw="${pi/2}"/>
+  </xacro:if>
+
+  <!-- Real car: the EP reports four ToF channels (RF, RB, LF, LB). Corner placement and orientation are
+       placeholders until the channel-to-corner mapping is confirmed on the car (ep-bringup step 5.2). -->
+  <xacro:unless value="$(arg sim)">
+    <xacro:range_link name="RF" x="${body_l/2}" y="${-body_w/2}" yaw="${-pi/4}"/>
+    <xacro:range_link name="RB" x="${-body_l/2}" y="${-body_w/2}" yaw="${-3*pi/4}"/>
+    <xacro:range_link name="LF" x="${body_l/2}" y="${body_w/2}" yaw="${pi/4}"/>
+    <xacro:range_link name="LB" x="${-body_l/2}" y="${body_w/2}" yaw="${3*pi/4}"/>
+  </xacro:unless>
 
   <xacro:if value="$(arg lidar)">
     <link name="laser"/>
     <joint name="laser_joint" type="fixed">
-      <parent link="base_link"/><child link="laser"/><origin xyz="${body_l/2 - 0.06} 0 0.15"/>
+      <parent link="base_link"/><child link="laser"/>
+      <!-- Placeholder: measure the real LD19 mount before trusting costmaps or the collision monitor. -->
+      <origin xyz="0 0 0.18"/>
     </joint>
     <xacro:if value="$(arg sim)">
       <gazebo reference="laser">

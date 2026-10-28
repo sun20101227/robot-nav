@@ -1,5 +1,9 @@
 # 本轮验证记录
 
+> **阅读顺序**：只有「2026-10-27 EP 单主控改造」及之后的章节描述当前代码。其后的 Debian 部署章节里出现的
+> `esp32_bridge`、`/dev/esp32`、串口协议 v2、14/14 串口验收等条目属于 **已删除的 ESP32 一代**，保留仅为历史记录，
+> 不代表当前仓库存在这些组件。当前底盘是 RoboMaster EP（`robomaster_base`）。
+
 ## 2026-10-27 EP 单主控改造（进行中）
 
 - 删除 ESP32：`firmware/esp32/`、`bridge_node.py`、`protocol.py`、`link.py`、`odometry.py`、`fake_esp32.py`、`serial_acceptance.py`、`docs/protocol-v2.md`。
@@ -87,7 +91,7 @@
 
 **测试备注**：用 `ros2 service call` 逐条调用桥接服务时，`ros2` 客户端进程的启动抖动曾让假 ESP32 的 250 ms 看门狗超时锁定；改用操作网关的常驻控制流程后状态机全部通过。这说明超时保护本身有效，也说明车上应由网关而不是临时 CLI 来驱动。
 
-**同步修复的 bug**：`serial_acceptance.py` 首轮 12/14，两项失败的原因是 `nav:=false` 手动模式下 `twist_mux` 仍把输出发到 `cmd_vel_muxed`，而碰撞监控节点只在 Nav2 启动时才存在，桥接订阅的 `/cmd_vel` 收不到遥控。`robot.launch.py` 已改为按 `nav` 选择输出话题：完整栈 `cmd_vel_muxed`，手动模式直接 `cmd_vel`。修复后 14/14。
+**同步修复的 bug**：`serial_acceptance.py` 首轮 12/14，两项失败的原因是 `nav:=false` 手动模式下 `twist_mux` 仍把输出发到 `cmd_vel_muxed`，而碰撞监控节点只在 Nav2 启动时才存在，桥接订阅的 `/cmd_vel` 收不到遥控。当时 `robot.launch.py` 改为按 `nav` 选择输出话题。**该做法已被取代（2026-10-28）**：手动模式现在单独启动 `collision_monitor` + lifecycle manager，输出恒为 `cmd_vel_muxed`，手动与导航共用同一条速度链。
 
 **本轮修复的跨平台问题**：Windows `core.autocrlf=true` 检出的 `record_bag.sh` 带 CRLF，COPY 进镜像后 shebang 变成 `bash\r`，容器以 127 退出。已新增 `.gitattributes`（`*.sh`/`*.service`/`*.env`/`Dockerfile` 强制 LF）并把相关脚本转为 LF。
 

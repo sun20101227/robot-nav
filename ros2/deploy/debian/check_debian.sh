@@ -103,6 +103,18 @@ if command -v docker >/dev/null 2>&1 && [ "$(docker inspect -f '{{.State.Running
   else
     warn "/range/RF absent (EP ToF not connected or disabled)"
   fi
+  if timeout 10 docker exec "$container" bash -lc \
+      'source /opt/ros/jazzy/setup.bash; source /ws/install/setup.bash; timeout 8 ros2 topic echo --once /map nav_msgs/msg/OccupancyGrid' >/dev/null 2>&1; then
+    pass "/map publishing (map_server or SLAM)"
+  else
+    warn "/map absent (map_mode is none, or no map loaded)"
+  fi
+  if timeout 10 docker exec "$container" bash -lc \
+      'source /opt/ros/jazzy/setup.bash; source /ws/install/setup.bash; ros2 node list 2>/dev/null | grep -qx "/amcl"' >/dev/null 2>&1; then
+    pass "AMCL running (localization)"
+  else
+    warn "AMCL not running (map_mode is not localization)"
+  fi
 fi
 
 newest=$(find "${BAG_DIR:-$HOME/bags}" -mindepth 1 -maxdepth 1 -type d -name 'run-*' 2>/dev/null | sort | tail -1)

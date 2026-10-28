@@ -85,6 +85,14 @@ fi
 grep -q '^YACHIYO_IMAGE=' "$ROOT/etc/yachiyo/robot.env" \
   || die "the existing robot.env is not the Debian/container version; merge ros2/deploy/debian/robot.env into it"
 
+step "map directory"
+# The container runs as root; pre-create the bind-mount target and give it to the deployment user so maps can be
+# copied out and map_saver_cli output is not root-owned.
+install -d "$ROOT$HOME_DIR/maps"
+if [ -z "$ROOT" ]; then
+  chown "$USER_NAME:$(id -gn "$USER_NAME")" "$HOME_DIR/maps"
+fi
+
 if [ -z "$ROOT" ]; then
   step "serial/docker access for $USER_NAME"
   usermod -aG dialout "$USER_NAME"
@@ -98,7 +106,16 @@ if [ "$BUILD" = 1 ] && [ -z "$ROOT" ]; then
   IMAGE="$(sed -n 's/^YACHIYO_IMAGE=//p' /etc/yachiyo/robot.env)"
   [ -n "$IMAGE" ] || die "YACHIYO_IMAGE missing from /etc/yachiyo/robot.env"
   step "build $IMAGE (first build downloads ~1 GB on the board)"
-  docker build -f "$HERE/debian/Dockerfile" -t "$IMAGE" "$REPO"
+  BUILD_ARGS=()
+  # Set ROS_APT_MIRROR when packages.ros.org is unreachable from the board, e.g.
+  #   ROS_APT_MIRROR=https://mirrors.tuna.tsinghua.edu.cn/ros2/ubuntu sudo -E bash ros2/deploy/install_debian.sh
+  if [ -n "${ROS_APT_MIRROR:-}" ]; then
+    BUILD_ARGS+=(--build-arg "ROS_APT_MIRROR=$ROS_APT_MIRROR")
+  fi
+  if [ -n "${UBUNTU_MIRROR:-}" ]; then
+    BUILD_ARGS+=(--build-arg "UBUNTU_MIRROR=$UBUNTU_MIRROR")
+  fi
+  docker build ${BUILD_ARGS[@]+"${BUILD_ARGS[@]}"} -f "$HERE/debian/Dockerfile" -t "$IMAGE" "$REPO"
 fi
 
 if [ -n "$OFFLINE_IMAGE" ] && [ -z "$ROOT" ]; then

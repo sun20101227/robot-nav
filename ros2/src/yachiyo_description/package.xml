@@ -2,7 +2,7 @@
 <package format="3">
   <name>yachiyo_description</name>
   <version>0.1.0</version>
-  <description>URDF of the 移动版八千代 four-wheel skid-steer validation chassis (with Gazebo sensors).</description>
+  <description>URDF of the RoboMaster EP validation chassis (real-car ToF layout; Gazebo ultrasonic layout when sim:=true).</description>
   <maintainer email="robot-nav@example.com">robot-nav</maintainer>
   <license>Proprietary</license>
   <exec_depend>xacro</exec_depend>

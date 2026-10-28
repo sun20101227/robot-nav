@@ -7,6 +7,8 @@ import time
 import types
 from pathlib import Path
 
+import pytest
+
 ROOT = Path(__file__).resolve().parents[4]
 sys.path.insert(0, str(ROOT / "ros2" / "tools" / "fake_robomaster"))
 
@@ -257,6 +259,10 @@ def test_sil_publishes_odom_tof_battery_and_state():
         values = {kv.key: kv.value for kv in diag.values}
         assert values["state"] == "LOCKED"
         assert values["battery_percent"] == "87"
+        assert values["attitude_valid"] == "True"
+        assert values["position_valid"] == "True"
+        assert values["envelope_scale"] == "1.000"
+        assert values["motion_limited"] == "False"
     finally:
         node.shutdown()
 
@@ -284,6 +290,27 @@ def test_sil_start_drive_and_release():
         node.shutdown()
 
 
+def test_sil_imu_z_comes_from_gyro_and_falls_back_to_odom():
+    node = RmBase()
+    try:
+        _wait_link(node)
+        _running(node)
+        msg = TwistStamped()
+        msg.twist.angular.z = 0.2
+        node._on_cmd(msg)
+        node._tick()
+        time.sleep(0.6)                # let the fake SDK push a gyro frame at the commanded rate
+        node._tick()
+        assert node.imu_pub.messages, "imu/data"
+        assert node.imu_pub.messages[-1].angular_velocity.z == pytest.approx(0.2, abs=0.02)
+
+        node.link._last_imu = time.monotonic() - 5.0   # gyro goes stale
+        node._publish_imu()
+        assert node.imu_pub.messages[-1].angular_velocity.z == pytest.approx(node._wz)
+    finally:
+        node.shutdown()
+
+
 def test_sil_low_battery_and_tilt_block_and_lock():
     node = RmBase()
     try:
@@ -299,5 +326,25 @@ def test_sil_low_battery_and_tilt_block_and_lock():
         node.link.battery = lambda: (87.0, 0.1)
         node.link.snapshot = lambda: ((0.0, 0.0, 0.0), (0.0, 45.0, 0.0), (0.0,) * 6)
         assert "倾斜" in node._blocked_reason()
+    finally:
+        node.shutdown()
+
+
+def test_sil_stale_attitude_or_missing_battery_locks_instead_of_passing():
+    node = RmBase()
+    try:
+        _wait_link(node)
+        node.link.battery = lambda: (87.0, 0.1)
+        node.link._last_atti = time.monotonic() - 5.0     # link alive on IMU, attitude frozen
+        assert "姿态数据过期" in node._blocked_reason()
+        node._tick()
+        assert node.safety.state == "LOCKED"
+
+        node.link._last_atti = time.monotonic()
+        node.link.battery = lambda: (-1.0, 100.0)          # never received
+        assert "电池数据缺失" in node._blocked_reason()
+
+        node.require_battery = False                        # explicit opt-out still works
+        assert node._blocked_reason() == ""
     finally:
         node.shutdown()

@@ -17,7 +17,7 @@ jobs:
       - name: Unit tests
         env:
           PYTHONPATH: ros2/src/yachiyo_base:ros2/src/yachiyo_operator
-        run: pytest -q ros2/src/yachiyo_base/test ros2/src/yachiyo_operator/test
+        run: pytest -q
       - name: Compile all Python
         run: python -m compileall -q ros2/src ros2/tools ros2/third_party/robomaster-sdk/src
       - name: Validate ROS YAML

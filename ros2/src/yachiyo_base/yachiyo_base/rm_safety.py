@@ -1,6 +1,6 @@
 """Chassis state machine for the Orange Pi base controller.
 
-The ESP32 owned these transitions; on the EP the Pi owns them. Pure Python so it can be unit-tested
+The EP has no MCU-side interlock of its own; the Pi owns these transitions. Pure Python so it can be unit-tested
 without ROS or hardware.
 """
 

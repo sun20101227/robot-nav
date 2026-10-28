@@ -37,23 +37,32 @@ class LocalHosts:
                  clock=time.monotonic):
         self.port, self.extra = port, set(extra)
         self.run, self.hostname, self.clock = run, hostname, clock
-        self.cached, self.until = set(), -1.0
+        self.cached, self.until, self.found = set(), -1.0, set()
+        self._refresh = threading.Lock()      # concurrent requests must not each spawn `ip`
 
     def addresses(self):
+        """None on failure: a missing `ip` must not blank the allow-list and 403 every request."""
         try:
-            out = self.run(["ip", "-4", "-o", "addr", "show"], capture_output=True, text=True, timeout=2).stdout
+            out = self.run(["ip", "-4", "-o", "addr", "show"], capture_output=True, text=True, timeout=1).stdout
         except (OSError, subprocess.SubprocessError):
-            return set()
+            return None
         # "2: wlan0    inet 192.168.1.20/24 brd ... scope global dynamic wlan0"
         return set(re.findall(r"\binet (\d{1,3}(?:\.\d{1,3}){3})/", out))
 
     def __call__(self):
         now = self.clock()
-        if now >= self.until:
+        if now < self.until:
+            return self.cached
+        with self._refresh:
+            if self.clock() < self.until:          # another thread refreshed while we waited
+                return self.cached
+            found = self.addresses()
+            if found:
+                self.found = found          # keep the last good list when `ip` is missing or slow
             name = self.hostname().split(".")[0]
-            names = {"localhost", "127.0.0.1", name, f"{name}.local"} | self.addresses()
+            names = {"localhost", "127.0.0.1", name, f"{name}.local"} | self.found
             self.cached = {f"{n}:{self.port}" for n in names if n} | self.extra
-            self.until = now + 10.0
+            self.until = self.clock() + 10.0
         return self.cached
 
 

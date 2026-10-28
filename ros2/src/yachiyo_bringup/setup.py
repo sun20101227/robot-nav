@@ -8,6 +8,7 @@ setup(
                 ("share/" + package_name, ["package.xml"]),
                 ("share/" + package_name + "/launch", glob("launch/*.launch.py")),
                 ("share/" + package_name + "/config", glob("config/*.yaml")),
+                ("share/" + package_name + "/behavior_trees", glob("behavior_trees/*.xml")),
                 ("share/" + package_name + "/worlds", glob("worlds/*.sdf"))],
     install_requires=["setuptools"], zip_safe=True, license="Proprietary",
     description="Launch files and parameters for simulation and the real robot",

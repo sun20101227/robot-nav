@@ -1,6 +1,6 @@
 """RoboMaster EP base controller on the Orange Pi 5 Plus.
 
-Replaces the ESP32 bridge: the chassis link, the LOCKED/IDLE/ARMED/RUNNING interlock,
+Owns the chassis link, the LOCKED/IDLE/ARMED/RUNNING interlock,
 the velocity veto and /odom + /imu/data all live here. Nav2 remains the navigation base;
 this node only turns /cmd_vel (TwistStamped) into EP wheel commands.
 
@@ -23,7 +23,8 @@ from diagnostic_msgs.msg import DiagnosticArray, DiagnosticStatus, KeyValue
 from std_srvs.srv import Trigger
 
 from .rm_safety import SafetyState, TEXT, RUNNING, LOCKED
-from .rm_util import battery_low, calibrate, choose_conn, tilt_exceeded, tof_m
+from .rm_util import (battery_low, battery_stale, calibrate, choose_conn, gyro_z_radps, limit_envelope,
+                      tilt_exceeded, tof_m)
 
 
 def _clamp(v, lo, hi):
@@ -53,9 +54,12 @@ class EpLink:
         self._connected = False
         self._error = ""
         self._last_data = 0.0
+        self._last_pos = 0.0
+        self._last_atti = 0.0
         self._pos = (0.0, 0.0, 0.0)
         self._atti = (0.0, 0.0, 0.0)
         self._imu = (0.0,) * 6
+        self._last_imu = 0.0
         self._tof = [0] * 4
         self._last_tof = 0.0
         self._bat = -1.0
@@ -66,20 +70,27 @@ class EpLink:
         self._thread = threading.Thread(target=self._run, name="ep-link", daemon=True)
         self._thread.start()
 
-    # SDK callbacks (SDK threads)
-    def _on_pos(self, x, y, z):
+    # SDK callbacks (SDK threads). The SDK calls callback(subject.data_info(), *args), where data_info()
+    # returns one tuple — so each callback takes a single tuple, not unpacked values.
+    def _on_pos(self, pos):
+        x, y, z = pos
         with self._lock:
             self._pos = (float(x), float(y), float(z))
+            self._last_pos = time.monotonic()
             self._last_data = time.monotonic()
 
-    def _on_atti(self, yaw, pitch, roll):
+    def _on_atti(self, atti):
+        yaw, pitch, roll = atti
         with self._lock:
             self._atti = (float(yaw), float(pitch), float(roll))
+            self._last_atti = time.monotonic()
             self._last_data = time.monotonic()
 
-    def _on_imu(self, ax, ay, az, gx, gy, gz):
+    def _on_imu(self, imu):
+        ax, ay, az, gx, gy, gz = imu
         with self._lock:
             self._imu = (ax, ay, az, gx, gy, gz)
+            self._last_imu = time.monotonic()
             self._last_data = time.monotonic()
 
     def _on_tof(self, distance):
@@ -113,8 +124,13 @@ class EpLink:
                 from robomaster import robot as rm_robot
                 from robomaster import conn as rm_conn
                 from robomaster import config as rm_config
+                if not self.ip:
+                    # The EP broadcasts its address on UDP 45678; discover before choosing a local address.
+                    found = rm_conn.scan_robot_ip(timeout=3.0)
+                    if found:
+                        self.ip = found
                 if self.ip:
-                    # STA discovery (UDP 45678) can be blocked on some networks; a fixed IP skips it.
+                    # STA discovery can be blocked on some networks; a fixed IP skips it.
                     rm_config.ROBOT_IP_STR = self.ip
                 conn_type = self.conn_type
                 if conn_type == "auto":
@@ -128,15 +144,18 @@ class EpLink:
                             "rndis": rm_conn.CONNECTION_USB_RNDIS}.get(conn_type, conn_type)
                 if not r.initialize(conn_type=selected, sn=self.sn):
                     raise RuntimeError("SDK initialize 返回失败")
-                r.chassis.sub_position(cs=0, freq=20, callback=self._on_pos)
-                r.chassis.sub_attitude(freq=20, callback=self._on_atti)
+                ok_pos = r.chassis.sub_position(cs=0, freq=10, callback=self._on_pos)
+                ok_atti = r.chassis.sub_attitude(freq=10, callback=self._on_atti)
+                self._log.info(f"订阅 position={ok_pos} attitude={ok_atti}")
                 try:
-                    r.chassis.sub_imu(freq=20, callback=self._on_imu)
+                    ok_imu = r.chassis.sub_imu(freq=10, callback=self._on_imu)
+                    self._log.info(f"订阅 imu={ok_imu}")
                 except Exception as e:                       # optional: yaw still comes from the attitude feed
                     self._log.warn(f"IMU 订阅失败：{e}")
                 if self.tof_enabled:
                     try:
-                        r.sensor.sub_distance(freq=10, callback=self._on_tof)
+                        ok_tof = r.sensor.sub_distance(freq=10, callback=self._on_tof)
+                        self._log.info(f"订阅 tof={ok_tof}")
                     except Exception as e:                   # optional: firmware may not expose the ToF module
                         self._log.warn(f"ToF 订阅失败：{e}")
                 try:
@@ -148,8 +167,12 @@ class EpLink:
                 except Exception:
                     version = ""
                 with self._lock:
+                    now = time.monotonic()
                     self._robot, self._chassis = r, r.chassis
-                    self._connected, self._error, self._last_data = True, "", time.monotonic()
+                    self._connected, self._error, self._last_data = True, "", now
+                    # A fresh connection gives every feed its full timeout window before it is called stale.
+                    self._last_pos = self._last_atti = self._last_imu = now
+                    self._last_tof = self._last_bat = now
                     self._logged_error = False
                     self._version = version
                 self._log.info(f"RoboMaster EP 已连接（{self.conn_type}，固件 {version or '未知'}）")
@@ -194,6 +217,10 @@ class EpLink:
         with self._lock:
             return list(self._tof), time.monotonic() - self._last_tof
 
+    def imu(self):
+        with self._lock:
+            return self._imu, time.monotonic() - self._last_imu
+
     def battery(self):
         with self._lock:
             return self._bat, time.monotonic() - self._last_bat
@@ -206,14 +233,23 @@ class EpLink:
         with self._lock:
             return self._connected and (time.monotonic() - self._last_data) < max_age
 
-    def drive(self, vx, wz):
+    def attitude(self):
+        """Attitude plus its own age. The link can be alive on the IMU feed while attitude is frozen."""
+        with self._lock:
+            return self._atti, time.monotonic() - self._last_atti
+
+    def position(self):
+        with self._lock:
+            return self._pos, time.monotonic() - self._last_pos
+
+    def drive(self, vx, vy, wz):
         with self._lock:
             chassis = self._chassis
         if chassis is None:
             return
         try:
             # timeout: the EP stops by itself if this node stops sending (dead Pi / dead process).
-            chassis.drive_speed(x=vx, y=0.0, z=math.degrees(wz), timeout=0.5)
+            chassis.drive_speed(x=vx, y=vy, z=math.degrees(wz), timeout=0.5)
         except Exception as e:
             with self._lock:
                 self._connected, self._error = False, f"下发速度失败：{e}"
@@ -254,13 +290,21 @@ class RmBase(Node):
         self.odom_vx_scale = float(self.declare_parameter("odom_vx_scale", 1.0).value)
         self.odom_vy_scale = float(self.declare_parameter("odom_vy_scale", 1.0).value)
         self.odom_wz_scale = float(self.declare_parameter("odom_wz_scale", 1.0).value)
+        # The vendored SDK does not document the gyro unit or axis sign; these are calibrated on the car.
+        self.gyro_sign = float(self.declare_parameter("imu_gyro_z_sign", 1.0).value)
+        self.gyro_scale = float(self.declare_parameter("imu_gyro_z_scale", 1.0).value)
+        self.gyro_bias = float(self.declare_parameter("imu_gyro_z_bias", 0.0).value)
         self.min_battery = float(self.declare_parameter("min_battery_percent", 15.0).value)
         self.max_tilt = float(self.declare_parameter("max_tilt_deg", 30.0).value)
+        # Fail closed on a dead feed: a missing attitude or battery reading is not a healthy one.
+        self.attitude_timeout = float(self.declare_parameter("attitude_timeout_s", 1.0).value)
+        self.battery_timeout = float(self.declare_parameter("battery_timeout_s", 30.0).value)
+        self.require_battery = bool(self.declare_parameter("require_battery", True).value)
 
         self.conn_type = conn
         self.safety = SafetyState()
         self.link = EpLink(self.get_logger(), conn, sn, self.robot_ip, bool(self.tof_names))
-        self._cmd = (0.0, 0.0, -10.0)
+        self._cmd = (0.0, 0.0, 0.0, -10.0)
         self._cmd_lock = threading.Lock()
         self._vel_ref = None
         self._twist = (0.0, 0.0, 0.0)
@@ -268,6 +312,9 @@ class RmBase(Node):
         self._last_zero = -10.0
         self._last_bat_pub = -10.0
         self._last_range_pub = -10.0
+        self._was_alive = False
+        self._last_scale_log = -10.0
+        self._envelope_scale = 1.0
 
         self.odom_pub = self.create_publisher(Odometry, "odom", 10)
         self.imu_pub = self.create_publisher(Imu, "imu/data", qos_profile_sensor_data)
@@ -285,19 +332,27 @@ class RmBase(Node):
     # ---------- inputs ----------
     def _on_cmd(self, msg):
         vx = float(msg.twist.linear.x)
+        vy = float(msg.twist.linear.y)
         wz = float(msg.twist.angular.z)
-        if not (math.isfinite(vx) and math.isfinite(wz)):
+        if not all(math.isfinite(v) for v in (vx, vy, wz)):
             return
         with self._cmd_lock:
-            self._cmd = (vx, wz, time.monotonic())
+            self._cmd = (vx, vy, wz, time.monotonic())
 
     def _blocked_reason(self):
+        # Per-stream freshness: the link can be alive on the IMU feed while attitude is frozen, and a
+        # missing attitude/battery reading must lock, not pass as "level and charged".
         _, (_, pitch, roll), _ = self.link.snapshot()
+        _, atti_age = self.link.attitude()
+        if atti_age > self.attitude_timeout:
+            return f"姿态数据过期（{atti_age:.1f} s）"
         if tilt_exceeded(pitch, roll, self.max_tilt):
             return f"倾斜超限（pitch {pitch:.0f}°，roll {roll:.0f}°）"
         bat, age = self.link.battery()
         if battery_low(bat, age, self.min_battery):
             return f"电量过低（{bat:.0f}%）"
+        if self.require_battery and battery_stale(age, self.battery_timeout):
+            return f"电池数据缺失（{age:.0f} s），不能判断电量"
         return ""
 
     def _srv_clear(self, req, res):
@@ -337,6 +392,10 @@ class RmBase(Node):
     # ---------- 20 Hz ----------
     def _tick(self):
         link_ok = self.link.alive()
+        if self._was_alive and not link_ok:
+            # The EP position may continue or reset across a reconnect; never differentiate across the gap.
+            self._vel_ref = None
+        self._was_alive = link_ok
         if link_ok and self.safety.state != LOCKED:
             why = self._blocked_reason()
             if why:
@@ -347,25 +406,30 @@ class RmBase(Node):
 
         if self.safety.state == RUNNING and link_ok:
             with self._cmd_lock:
-                vx, wz, t = self._cmd
+                vx, vy, wz, t = self._cmd
             if time.monotonic() - t > self.cmd_timeout:
-                vx, wz = 0.0, 0.0
+                vx = vy = wz = 0.0
             if self.invert_vx:
                 vx = -vx
             if self.invert_wz:
                 wz = -wz
             vx = _clamp(vx, -self.max_speed, self.max_speed)
+            vy = _clamp(vy, -self.max_speed, self.max_speed)
             wz = _clamp(wz, -self.max_yaw, self.max_yaw)
-            envelope = abs(vx) + abs(wz) * self.radius
-            if envelope > self.max_speed:
-                scale = self.max_speed / envelope
-                vx, wz = vx * scale, wz * scale
-            self.link.drive(vx, wz)
+            vx, vy, wz, scale = limit_envelope(vx, vy, wz, self.max_speed, self.radius)
+            self._envelope_scale = scale
+            if scale < 1.0:
+                now = time.monotonic()
+                if now - self._last_scale_log >= 5.0:
+                    self._last_scale_log = now
+                    self.get_logger().info(
+                        f"外廓限幅：命令超出 |v|+|w|·R ≤ {self.max_speed:.2f}，执行 {scale:.0%}")
+            self.link.drive(vx, vy, wz)
         elif link_ok:
             # Idle/locked: keep the EP's own drive timeout refreshed without creating a timer on every tick.
             now = time.monotonic()
             if now - self._last_zero >= 1.0 / max(1.0, self.idle_rate):
-                self.link.drive(0.0, 0.0)
+                self.link.drive(0.0, 0.0, 0.0)
                 self._last_zero = now
 
         self._publish_odom()
@@ -378,6 +442,12 @@ class RmBase(Node):
         if not self.link.alive(1.0):
             return
         (x, y, _), (yaw_deg, _, _), _ = self.link.snapshot()
+        _, pos_age = self.link.position()
+        if pos_age > 0.5:
+            # A frozen pose would publish zero twist and the EKF would conclude the car stopped.
+            # Publishing nothing lets the EKF time out, which stops Nav2 instead.
+            self._vel_ref = None          # do not differentiate across the gap when the feed returns
+            return
         yaw = math.radians(yaw_deg)
         now = time.monotonic()
         # The EP reports position/attitude at 10-20 Hz; differentiate over a 0.2 s window so the twist does
@@ -398,6 +468,8 @@ class RmBase(Node):
                                self.odom_vx_scale, self.odom_vy_scale, self.odom_wz_scale)
         self._wz = wz
 
+        # The pose below is the EP's own dead-reckoned position and is NOT the odom->base_link transform:
+        # robot_localization integrates the twist instead. Pose covariance is set to 1e3 so nothing fuses it.
         m = Odometry()
         m.header.stamp = self.get_clock().now().to_msg()
         m.header.frame_id = "odom"
@@ -420,6 +492,12 @@ class RmBase(Node):
         if not self.link.alive(1.0):
             return
         _, (yaw_deg, pitch_deg, roll_deg), _ = self.link.snapshot()
+        imu, imu_age = self.link.imu()
+        _, atti_age = self.link.attitude()
+        gyro_ok = imu_age <= 0.5
+        atti_ok = atti_age <= self.attitude_timeout
+        # The gyro feed is the real rate; the /odom derivative is only a fallback when the IMU stops.
+        wz = gyro_z_radps(imu[5], self.gyro_sign, self.gyro_scale, self.gyro_bias) if gyro_ok else self._wz
         yaw, pitch, roll = (math.radians(v) for v in (yaw_deg, pitch_deg, roll_deg))
         cy, sy = math.cos(yaw / 2.0), math.sin(yaw / 2.0)
         cp, sp = math.cos(pitch / 2.0), math.sin(pitch / 2.0)
@@ -431,13 +509,15 @@ class RmBase(Node):
         m.orientation.y = cr * sp * cy + sr * cp * sy
         m.orientation.z = cr * cp * sy - sr * sp * cy
         m.orientation.w = cr * cp * cy + sr * sp * sy
-        m.angular_velocity.z = self._wz
+        m.angular_velocity.z = wz
         for i in range(3):
-            m.orientation_covariance[i * 3 + i] = 0.01
+            m.orientation_covariance[i * 3 + i] = 0.01 if atti_ok else 1e6
+        m.orientation_covariance[8] = 0.05          # yaw comes from the EP's fused heading: weakest axis
         for i in range(3):
             m.angular_velocity_covariance[i * 3 + i] = 1e6
-        m.angular_velocity_covariance[8] = 0.01
-        m.linear_acceleration_covariance[0] = -1.0    # not used by the EKF
+        m.angular_velocity_covariance[8] = 0.01 if gyro_ok else 1e6
+        for i in range(9):
+            m.linear_acceleration_covariance[i] = -1.0    # not used by the EKF
         self.imu_pub.publish(m)
 
     def _publish_ranges(self):
@@ -481,6 +561,9 @@ class RmBase(Node):
         connected, error, age = self.link.status()
         bat, bat_age = self.link.battery()
         tof, tof_age = self.link.tof()
+        imu, imu_age = self.link.imu()
+        _, pos_age = self.link.position()
+        _, atti_age = self.link.attitude()
         _, (_, pitch, roll), _ = self.link.snapshot()
         st = DiagnosticStatus()
         st.name = self.get_name()                 # the operator gateway matches this exact string ("base")
@@ -492,7 +575,13 @@ class RmBase(Node):
         st.values = [
             KeyValue(key="state", value=self.safety.state),
             KeyValue(key="estop_released", value="True"),
-            KeyValue(key="imu_valid", value=str(self.link.alive(1.0))),
+            KeyValue(key="imu_valid", value=str(imu_age <= 0.5)),
+            KeyValue(key="attitude_age_s", value=f"{atti_age:.2f}"),
+            KeyValue(key="attitude_valid", value=str(atti_age <= self.attitude_timeout)),
+            KeyValue(key="position_age_s", value=f"{pos_age:.2f}"),
+            KeyValue(key="position_valid", value=str(pos_age <= 0.5)),
+            KeyValue(key="envelope_scale", value=f"{self._envelope_scale:.3f}"),
+            KeyValue(key="motion_limited", value=str(self._envelope_scale < 0.999)),
             KeyValue(key="faults", value=hex(self.safety.faults)),
             KeyValue(key="faults_text", value=self.safety.message if self.safety.faults else ""),
             KeyValue(key="connected", value=str(connected)),
@@ -504,6 +593,9 @@ class RmBase(Node):
             KeyValue(key="ep_version", value=self.link.version()),
             KeyValue(key="tof_age_s", value=f"{tof_age:.2f}"),
             KeyValue(key="tof_mm", value=",".join(str(v) for v in tof)),
+            KeyValue(key="gyro_z_degps", value=f"{imu[5]:.2f}"),
+            KeyValue(key="gyro_age_s", value=f"{imu_age:.2f}"),
+            KeyValue(key="gyro_valid", value=str(imu_age <= 0.5)),
         ]
         arr = DiagnosticArray()
         arr.header.stamp = self.get_clock().now().to_msg()
@@ -513,7 +605,7 @@ class RmBase(Node):
     def shutdown(self):
         try:
             self.safety.stop("服务正在关闭")
-            self.link.drive(0.0, 0.0)
+            self.link.drive(0.0, 0.0, 0.0)
         finally:
             self.link.close()
 

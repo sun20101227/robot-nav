@@ -152,15 +152,19 @@ def _exact(body, keys, required=None):
 
 class Authority:
     MAX_TELEOP_MPS = 0.10
-    MAX_TELEOP_RADPS = 0.30
+    # 0.28 * envelope radius 0.35 = 0.098 <= 0.10, so a pure rotation is never silently scaled down.
+    MAX_TELEOP_RADPS = 0.28
 
     def __init__(self, robot, credentials: Credentials, now_ms: Callable[[], int], local_lease_ms: int = 1500,
-                 remote_lease_ms: int = 500, simulation: bool = False):
+                 remote_lease_ms: int = 500, simulation: bool = False,
+                 max_teleop_mps: Optional[float] = None, max_teleop_radps: Optional[float] = None):
         self.robot = robot
         self.cred = credentials
         self.now = now_ms
         self.local_lease_ms, self.remote_lease_ms = local_lease_ms, remote_lease_ms
         self.simulation = simulation
+        self.max_teleop_mps = self.MAX_TELEOP_MPS if max_teleop_mps is None else float(max_teleop_mps)
+        self.max_teleop_radps = self.MAX_TELEOP_RADPS if max_teleop_radps is None else float(max_teleop_radps)
         self.boot_id = str(uuid.uuid4())
         self.lock = threading.RLock()
         self.lease: Optional[Lease] = None
@@ -323,6 +327,14 @@ class Authority:
                 self.robot.unlock()
                 ok, msg = self.robot.clear()
                 self.message = "已请求清锁（仍未启动）" if ok else f"清锁失败：{msg}"
+            elif action == "setInitialPose":
+                if len(args) != 3:
+                    raise AuthorityError(422, "初始位姿需要 [x, y, yaw]")
+                x, y, yaw = (_num(a) for a in args)
+                if abs(x) > 1000 or abs(y) > 1000 or abs(yaw) > math.pi * 2:
+                    raise AuthorityError(422, "初始位姿超出范围")
+                self.robot.set_initial_pose(x, y, yaw)
+                self.message = "已设置初始位姿；确认 AMCL 收敛后再导航"
             elif action == "selectTarget":
                 if not 1 <= len(args) <= 2:
                     raise AuthorityError(422, "目标应为坐标及可选朝向")
@@ -378,14 +390,17 @@ class Authority:
                     raise AuthorityError(409, f"启动失败：{msg}")
                 self.message = "已启动"
             elif action == "manualDrive":
-                if len(args) not in (2, 3) or (len(args) == 3 and _num(args[2]) != 0.0):
-                    raise AuthorityError(422, "手动指令应为 [前后速度, 角速度]；四驱不能横移")
+                # [forward, turn] or [forward, turn, lateral]: the EP's mecanum wheels can strafe.
+                if len(args) not in (2, 3):
+                    raise AuthorityError(422, "手动指令应为 [前后速度, 角速度] 或 [前后速度, 角速度, 横移速度]")
                 vx, w = _num(args[0]), _num(args[1])
+                vy = _num(args[2]) if len(args) == 3 else 0.0
                 if snap.get("mcuState") != "RUNNING":
                     raise AuthorityError(409, "下位机未运行：请先清锁、滑动启动并在车上屏按启动")
                 self.robot.cancel()
-                self.robot.teleop(max(-self.MAX_TELEOP_MPS, min(self.MAX_TELEOP_MPS, vx)),
-                                  max(-self.MAX_TELEOP_RADPS, min(self.MAX_TELEOP_RADPS, w)))
+                self.robot.teleop(max(-self.max_teleop_mps, min(self.max_teleop_mps, vx)),
+                                  max(-self.max_teleop_radps, min(self.max_teleop_radps, w)),
+                                  max(-self.max_teleop_mps, min(self.max_teleop_mps, vy)))
                 l.expires = now + l.ttl_ms
             elif action == "pause":
                 no_args(); self.robot.cancel(); self.start_pending = False; self.message = "已暂停（导航已取消）"

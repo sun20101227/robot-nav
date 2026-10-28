@@ -87,6 +87,15 @@ PASS operator_lock heartbeat present
 
 这些参数在 `robot.launch.py` 的 `robomaster_base` 节点参数里，改完重启服务。
 
+### 5.1b IMU 陀螺
+
+`/imu/data` 的 `angular_velocity.z` 现在来自 EP 陀螺（`sub_imu`）。vendored SDK 没标注单位，代码先按 deg/s 处理，三个参数都要在实车上定：
+
+1. 原地慢转 90°，看 `angular_velocity.z` 符号是否与实际转向一致；不一致设 `imu_gyro_z_sign: -1.0`。
+2. 用秒表转 360°，算平均角速度，与陀螺读数比：`imu_gyro_z_scale = 实测 / 读数`。
+3. 静止时读 diagnostics 的 `gyro_z_degps`，非零则填 `imu_gyro_z_bias`。
+4. 陀螺超过 0.5 s 没更新时，节点回退到姿态差分，diagnostics 里 `gyro_valid=False`；这是降级，不是正常状态。
+
 ### 5.2 ToF 方向映射
 
 `sub_distance` 返回 4 路距离，但具体哪一路对应前/后/左/右要在实车上确认：
@@ -99,9 +108,10 @@ PASS operator_lock heartbeat present
 
 量 EP 含屏幕/雷达支架的外廓，更新：
 
-- `nav2_params.yaml` 两处 `footprint`
+- `nav2_params.yaml` 两处 `footprint` 与碰撞监控 polygon
 - `robot.launch.py` 的 `envelope_radius_m`
 - `gateway_node.py` 的 `lengthM/widthM`
+- `yachiyo.urdf.xacro` 的 `body_l/body_w` 和 `laser` 安装位（当前是占位值，激光装错会直接导致碰撞判断错误）
 
 ## 6. 启用 ToF 碰撞源
 
@@ -129,20 +139,44 @@ PASS operator_lock heartbeat present
 | 项目 | 做法 | 期望 |
 |---|---|---|
 | 低电量 | 把 `min_battery_percent` 临时调高到当前电量以上 | 拒绝清锁/布防/启动；运行中锁停 |
+| 电池数据缺失 | 启动时把 `require_battery:=false` 去掉且不接电池订阅 | 30 s 后拒绝清锁并锁停，不会当成“有电” |
+| 姿态冻结 | 让 `sub_attitude` 停止（IMU 仍正常） | 1 s 后按“姿态数据过期”锁停，不会拿旧姿态判倾斜 |
 | 倾斜 | 抬起 EP 一侧超过 `max_tilt_deg` | 锁停，不自动恢复 |
 | 断链 | 拔 USB / 断 Wi-Fi | 状态 LOCKED，EP 自身 `drive_speed` 超时停车 |
 | 软件锁停 | 页面“锁停” | 立即 LOCKED，租约撤销 |
 | 车上启动 | 手机按启动 | 403，只有车上屏能启动 |
 | 松手 | 摇杆松开 0.3 s | EP 收到零速 |
+| 手动碰撞 | `nav:=false`，手机直线冲向纸箱 | collision_monitor 在 0.50 m 净空停车 |
+| IMU 降级 | 断开 `sub_imu`（或等 0.5 s 无数据） | diagnostics `gyro_valid=False`，速度仍可用姿态差分 |
 
 ## 8. Nav2 短距点到点
 
 1. 接 LD19，确认 `/scan` 有数据。
 2. 页面选目标 → 规划 → 滑动 → 车上屏启动。
 3. 目标 1–2 m，速度 0.10 m/s，到达误差 < 0.15 m。
-4. 前方放障碍，确认碰撞监控 0.55 m 停车。
+4. 前方放障碍，确认碰撞监控 0.50 m 净空停车。
+5. 目标超过约 12 m 会规划失败：全局 costmap 是 24 m 滚动窗口，属于设计限制；长距离请先建图并用 `map_mode:=localization`。
+6. 转弯时若日志出现“外廓限幅”，说明命令超了 `|v|+|w|·R ≤ 0.10`，实际速度按比例缩小是预期行为。
 
-## 9. 故障排查
+## 9. 建图与重定位
+
+### 9.1 建图
+
+1. 停掉 `yachiyo-robot`，用建图模式启动：`ros2 launch yachiyo_bringup mapping.launch.py conn_type:=auto`（容器内；`nav:=false`，只跑 SLAM 与手动碰撞监控）。
+2. 手机遥控绕场一圈，回到起点附近。
+3. 保存：`ros2 run nav2_map_server map_saver_cli -f /home/robot/maps/site`。
+4. 确认 `/home/robot/maps/site.pgm` 和 `site.yaml` 存在且属主是部署用户（`install_debian.sh` 已预建目录并 chown）。
+
+### 9.2 重定位
+
+1. 正常启动：`robot.launch.py map_mode:=localization map:=/home/robot/maps/site.yaml`。
+2. `check_debian.sh` 应显示 `/map publishing` 和 `AMCL running`。
+3. 网页点“重定位”，在地图上点车的实际位置；AMCL 粒子应收敛。
+4. 再选目标 → 规划 → 滑动 → 车上屏启动。
+
+`map→odom` 同时只能有一个发布者；切模式要重启整套栈，不要在同一进程里混用。
+
+## 10. 故障排查
 
 | 现象 | 先查 |
 |---|---|
@@ -154,7 +188,7 @@ PASS operator_lock heartbeat present
 | 电量不显示 | `battery_percent` 在 diagnostics；EP 是否连接 |
 | ToF 不显示 | `tof_names` 是否为空；EP 固件是否带 ToF；`/range/RF` 是否有消息 |
 
-## 10. 回退
+## 11. 回退
 
 - 板子旧代码：`/home/orangepi/robot-nav/ros2.bak-*`
 - ESP32 时代分支：`debian-orangepi5plus-20261027`

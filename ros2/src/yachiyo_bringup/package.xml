@@ -8,11 +8,15 @@
   <exec_depend>yachiyo_base</exec_depend>
   <exec_depend>yachiyo_operator</exec_depend>
   <exec_depend>yachiyo_description</exec_depend>
+  <!-- ros_gz_* are simulation-only; the car image installs individual Nav2 servers instead (see the Dockerfile). -->
   <exec_depend>ros_gz_sim</exec_depend>
   <exec_depend>ros_gz_bridge</exec_depend>
   <exec_depend>robot_localization</exec_depend>
   <exec_depend>twist_mux</exec_depend>
-  <exec_depend>nav2_bringup</exec_depend>
+  <exec_depend>nav2_amcl</exec_depend>
+  <exec_depend>nav2_map_server</exec_depend>
+  <exec_depend>nav2_collision_monitor</exec_depend>
+  <exec_depend>nav2_lifecycle_manager</exec_depend>
   <exec_depend>tf2_ros</exec_depend>
   <exec_depend>slam_toolbox</exec_depend>
   <export><build_type>ament_python</build_type></export>

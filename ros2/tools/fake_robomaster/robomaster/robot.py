@@ -50,11 +50,11 @@ class _Chassis:
                 self._yaw += z * 0.2
                 pos, atti, imu = self._x, self._y, self._yaw
             if self._cb.get("pos"):
-                self._cb["pos"](pos, atti, 0.0)
+                self._cb["pos"]((pos, atti, 0.0))
             if self._cb.get("atti"):
-                self._cb["atti"](imu % 360.0, 0.0, 0.0)
+                self._cb["atti"]((imu % 360.0, 0.0, 0.0))
             if self._cb.get("imu"):
-                self._cb["imu"](0.0, 0.0, 0.0, 0.0, 0.0, z)
+                self._cb["imu"]((0.0, 0.0, 0.0, 0.0, 0.0, z))
 
 
 class _Sensor:

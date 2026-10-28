@@ -154,7 +154,7 @@ def main():
             n.drive(0.0, max(-0.25, min(0.25, 1.5 * e)), 0.1)
     turn_to(0.0)
     n.drive(0.08, 0.0, 25.0)
-    front = world(n.pose)[0] + 0.26
+    front = world(n.pose)[0] + 0.16    # EP half-length; keep in step with the URDF body_l
     gap = 4.5 - front
     action = n.cm_state.action_type if n.cm_state else None
     check("collision monitor stops before the block", 0.45 <= gap <= 0.75, f"front edge {front:.2f}, gap {gap:.2f} m, action={action}")

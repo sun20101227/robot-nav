@@ -6,7 +6,7 @@ let state = null, map = null, image = null, mapRevision = -1, transform = null;
 let lease = null, sequence = 0, queue = Promise.resolve(), heartbeat = null;
 let manualTimer = null;
 // Skid-steer: the stick's vertical axis is forward speed, the horizontal axis is turning. No lateral motion.
-const drive = { vx: 0, w: 0, active: false };
+const drive = { vx: 0, vy: 0, w: 0, active: false };
 
 // Only touch the DOM when content changes, so buttons stay tappable between polls.
 function setHtml(el, html) { if (el.dataset.html !== html) { el.dataset.html = html; el.innerHTML = html; } }
@@ -100,21 +100,36 @@ $('sim-press').addEventListener('click', () => api('/api/sim', { method: 'POST',
 })();
 
 // ---------- map ----------
+// 重定位：只在地图模式下用，点一下把 AMCL 的初始位姿放到那里（朝向沿用当前位姿）。
+let relocMode = false;
+$('reloc').addEventListener('click', () => {
+  relocMode = !relocMode;
+  $('reloc').classList.toggle('primary', relocMode);
+  $('target-text').textContent = relocMode ? '点地图设置初始位姿' : '点地图选目标';
+});
 $('map').addEventListener('click', e => {
   if (!transform || !lease) return;
   const rect = e.currentTarget.getBoundingClientRect();
   const [x, y] = transform.toWorld(e.clientX - rect.left, e.clientY - rect.top);
-  send('selectTarget', [[Math.round(x * 100) / 100, Math.round(y * 100) / 100]]).catch(() => {});
+  const rx = Math.round(x * 100) / 100, ry = Math.round(y * 100) / 100;
+  if (relocMode) {
+    const yaw = Math.round((state?.pose?.yaw ?? 0) * 1000) / 1000;
+    send('setInitialPose', [rx, ry, yaw]).then(() => {
+      relocMode = false; $('reloc').classList.remove('primary');
+    }).catch(() => {});
+    return;
+  }
+  send('selectTarget', [[rx, ry]]).catch(() => {});
 });
 
 // ---------- manual drive (hold to move, release stops; the server clamps to 0.10 m/s and 0.30 rad/s) ----------
-const pushDrive = () => send('manualDrive', [drive.vx, drive.w]).catch(() => stopManual());
+const pushDrive = () => send('manualDrive', [drive.vx, drive.w, drive.vy]).catch(() => stopManual());
 function syncDrive() {
   if (drive.active && !manualTimer) { pushDrive(); manualTimer = setInterval(pushDrive, 100); }
   if (!drive.active && manualTimer) { clearInterval(manualTimer); manualTimer = null; pushDrive(); } // explicit zero on release
 }
 function centreStick() { const s = $('joy').querySelector('.stick'); s.style.left = '58px'; s.style.top = '58px'; }
-function stopManual() { clearInterval(manualTimer); manualTimer = null; Object.assign(drive, { vx: 0, w: 0, active: false }); centreStick(); }
+function stopManual() { clearInterval(manualTimer); manualTimer = null; Object.assign(drive, { vx: 0, vy: 0, w: 0, active: false }); centreStick(); }
 $('manual-start').addEventListener('click', () => send('startManual').catch(() => {}));
 const canDrive = () => Boolean(lease && state?.nav?.manual);
 (function joystick() {
@@ -125,12 +140,31 @@ const canDrive = () => Boolean(lease && state?.nav?.manual);
     if (d > lim) { dx *= lim / d; dy *= lim / d; }
     stick.style.left = `${58 + dx}px`; stick.style.top = `${58 + dy}px`;
     drive.vx = Math.round(-dy / lim * 100) / 1000;   // up = forward, max 0.10 m/s
-    drive.w = Math.round(-dx / lim * 300) / 1000;    // left = turn left, max 0.30 rad/s
+    drive.vy = Math.round(-dx / lim * 100) / 1000;   // left = strafe left (mecanum)
+    drive.w = 0;
   };
-  const end = () => { drive.active = false; drive.vx = 0; drive.w = 0; centreStick(); syncDrive(); };
+  const end = () => { drive.active = false; drive.vx = 0; drive.vy = 0; drive.w = 0; centreStick(); syncDrive(); };
   pad.addEventListener('pointerdown', e => { if (!canDrive()) return; pad.setPointerCapture(e.pointerId); update(e); drive.active = true; syncDrive(); });
   pad.addEventListener('pointermove', e => { if (drive.active) update(e); });
   pad.addEventListener('pointerup', end); pad.addEventListener('pointercancel', end);
+})();
+
+// Hold-to-turn buttons: pure rotation, the stick is zeroed while one is held.
+(function turnButtons() {
+  for (const [id, w] of [['turn-left', 0.20], ['turn-right', -0.20]]) {
+    const el = $(id);
+    if (!el) continue;
+    const start = e => {
+      e.preventDefault();
+      if (!canDrive()) return;
+      drive.vx = 0; drive.vy = 0; drive.w = w; drive.active = true; syncDrive();
+    };
+    const end = () => { if (!drive.active) return; drive.w = 0; drive.active = false; syncDrive(); };
+    el.addEventListener('pointerdown', start);
+    el.addEventListener('pointerup', end);
+    el.addEventListener('pointercancel', end);
+    el.addEventListener('pointerleave', end);
+  }
 })();
 
 // ---------- on-board screen tools ----------
@@ -151,7 +185,13 @@ function render() {
   $('acquire').disabled = Boolean(state.lease); $('release').disabled = !holding;
   for (const id of ['clear', 'pause', 'manual-start']) $(id).disabled = !holding;
   $('slide').classList.toggle('disabled', !holding || !nav.target || nav.state === 'NAVIGATING');
-  $('target-text').textContent = nav.target ? `目标 (${nav.target[0].toFixed(2)}, ${nav.target[1].toFixed(2)})` : '点地图选目标';
+  $('target-text').textContent = relocMode ? '点地图设置初始位姿'
+    : (nav.target ? `目标 (${nav.target[0].toFixed(2)}, ${nav.target[1].toFixed(2)})` : '点地图选目标');
+  const mcu = nav.mcu || {};
+  if ($('bat')) $('bat').textContent = mcu.batteryPercent ? `${mcu.batteryPercent}%` : '—';
+  if ($('pose')) $('pose').textContent = nav.pose ? `x ${nav.pose.x.toFixed(2)}  y ${nav.pose.y.toFixed(2)}` : '—';
+  if ($('yaw')) $('yaw').textContent = nav.pose ? `${(nav.pose.yaw * 180 / Math.PI).toFixed(0)}°` : '—';
+  if ($('manual-state')) $('manual-state').textContent = nav.mcuState === 'RUNNING' ? '底盘可动' : (nav.mcuText || '底盘未启动');
   $('joy').classList.toggle('disabled', !canDrive());
   const goal = state.pendingGoal;
   $('goal').classList.toggle('hidden', !goal);

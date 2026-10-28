@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # ROS 2 Jazzy + Nav2 + Gazebo (Harmonic, via ros_gz) on Ubuntu 24.04.
-# Used for the PC simulation distro (WSL2 "robotnav-ros") and, without the Gazebo packages, on the Pi 4B.
+# Used for the PC simulation distro (WSL2 "robotnav-ros") and, without the Gazebo packages, on the RK3588 board.
 # Run as root:  bash setup_jazzy.sh [--no-sim]
 # Follows https://docs.ros.org/en/jazzy/Installation/Ubuntu-Install-Debs.html (ros2-apt-source method).
 set -euo pipefail

@@ -7,8 +7,9 @@ import os
 from ament_index_python.packages import get_package_share_directory
 from launch import LaunchDescription
 from launch.actions import DeclareLaunchArgument
-from launch.substitutions import LaunchConfiguration
+from launch.substitutions import LaunchConfiguration, PythonExpression
 from launch_ros.actions import Node
+from launch_ros.parameter_descriptions import ParameterValue
 
 
 def generate_launch_description():
@@ -26,7 +27,16 @@ def generate_launch_description():
          tf + [("cmd_vel", "cmd_vel_nav"), ("cmd_vel_smoothed", "cmd_vel_nav_smoothed")]),
         ("nav2_collision_monitor", "collision_monitor", tf),
     ]
-    nodes = [Node(package=pkg, executable=exe, name=exe, output="screen", parameters=common, remappings=remap)
+    # Recovery actions sized for this chassis (see behavior_trees/navigate_to_pose.xml); the stock tree
+    # backs up 0.30 m at 0.15 m/s, which is 2x this car's top speed.
+    bt_params = {"default_nav_to_pose_bt_xml": os.path.join(share, "behavior_trees", "navigate_to_pose.xml")}
+    def extra_for(exe):
+        if exe == "bt_navigator":
+            return [bt_params]
+        return []
+
+    nodes = [Node(package=pkg, executable=exe, name=exe, output="screen",
+                  parameters=common + extra_for(exe), remappings=remap)
              for pkg, exe, remap in servers]
     nodes.append(Node(package="nav2_lifecycle_manager", executable="lifecycle_manager", name="lifecycle_manager_navigation",
                       output="screen", parameters=[{"use_sim_time": use_sim_time}, {"autostart": True},
@@ -34,5 +44,6 @@ def generate_launch_description():
     return LaunchDescription([
         DeclareLaunchArgument("params_file", default_value=os.path.join(share, "config", "nav2_params.yaml")),
         DeclareLaunchArgument("use_sim_time", default_value="false"),
+        DeclareLaunchArgument("safety_lidar", default_value="true"),
         *nodes,
     ])

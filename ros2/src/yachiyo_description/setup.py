@@ -7,5 +7,5 @@ setup(
                 ("share/" + package_name, ["package.xml"]),
                 ("share/" + package_name + "/urdf", ["urdf/yachiyo.urdf.xacro"])],
     install_requires=["setuptools"], zip_safe=True, license="Proprietary",
-    description="URDF of the four-wheel skid-steer validation chassis",
+    description="URDF of the RoboMaster EP validation chassis",
 )

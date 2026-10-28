@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Started by yachiyo-robot.service: the real chassis (ESP32 bridge, LD19, EKF, twist_mux, Nav2, operator gateway).
-# After a crash systemd restarts it; the gateway comes back LOCKED and the ESP32 has locked itself on link loss,
+# Started by yachiyo-robot.service: the real chassis (base bridge, LD19, EKF, twist_mux, Nav2, operator gateway).
+# After a crash systemd restarts it; the gateway comes back LOCKED and the base has locked itself on link loss,
 # so a restart never resumes motion: a person must clear, slide to start and press the button on the car again.
 set -eo pipefail
 : "${YACHIYO_WS:?set YACHIYO_WS in /etc/yachiyo/robot.env}"

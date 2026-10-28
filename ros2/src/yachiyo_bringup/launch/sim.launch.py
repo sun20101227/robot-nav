@@ -2,7 +2,7 @@
 
 ros2 launch yachiyo_bringup sim.launch.py [gui:=false] [nav:=true] [world:=<sdf>] [x:=1.5 y:=4.0 yaw:=0.0]
 The simulated robot exposes the real robot's interfaces (odom, imu/data, range/*, cmd_vel), so everything above
-the ESP32 bridge is the same code in simulation and on the robot.
+the layer above the base is the same code in simulation and on the robot.
 """
 import os
 
@@ -45,7 +45,7 @@ def generate_launch_description():
         DeclareLaunchArgument("y", default_value="4.0"),
         DeclareLaunchArgument("yaw", default_value="0.0"),
         # operator:=true adds the operator gateway (phone page on http://127.0.0.1:8766/) and lets cmd_vel_unstamp
-        # play the ESP32 (clear / arm / start button / stop). Without it, twist_mux needs another operator_lock
+        # play the base controller (clear / arm / start button / stop). Without it, twist_mux needs another operator_lock
         # heartbeat (tools/sim_acceptance.py sends one).
         DeclareLaunchArgument("operator", default_value="false"),
         DeclareLaunchArgument("operator_data", default_value="~/.local/share/yachiyo_operator-sim"),
@@ -84,6 +84,13 @@ def generate_launch_description():
         Node(package="twist_mux", executable="twist_mux", output="screen",
              parameters=[os.path.join(bringup, "config", "twist_mux.yaml"), sim_time],
              remappings=[("cmd_vel_out", "cmd_vel_muxed")]),
+        # Manual mode without Nav2 still runs the obstacle gate, matching the real car.
+        Node(package="nav2_collision_monitor", executable="collision_monitor", name="collision_monitor",
+             output="screen", parameters=[os.path.join(bringup, "config", "nav2_params.yaml"), sim_time],
+             condition=UnlessCondition(LaunchConfiguration("nav"))),
+        Node(package="nav2_lifecycle_manager", executable="lifecycle_manager", name="lifecycle_manager_manual_safety",
+             output="screen", parameters=[sim_time, {"autostart": True}, {"node_names": ["collision_monitor"]}],
+             condition=UnlessCondition(LaunchConfiguration("nav"))),
         IncludeLaunchDescription(PythonLaunchDescriptionSource(os.path.join(bringup, "launch", "nav.launch.py")),
                                  launch_arguments={"use_sim_time": "true"}.items(),
                                  condition=IfCondition(LaunchConfiguration("nav"))),

@@ -1,5 +1,6 @@
-# robot_localization EKF: odom -> base_link. Translation from wheel odometry, rotation from the IMU gyro
-# (a skid-steer base scrubs its tyres when turning, so the wheel-derived yaw rate is only a weak hint).
+# robot_localization EKF: odom -> base_link. Translation from the EP wheel odometry (vx, vy); yaw rate from the
+# EP gyro on /imu/data. /odom's own yaw rate is not fused: it is the derivative of the same attitude feed, so
+# fusing both would double-count one sensor.
 ekf_filter_node:
   ros__parameters:
     frequency: 30.0
@@ -12,7 +13,7 @@ ekf_filter_node:
     world_frame: odom
     odom0: odom
     #            x      y      z      roll   pitch  yaw    vx     vy     vz     vroll  vpitch vyaw   ax     ay     az
-    odom0_config: [false, false, false, false, false, false, true,  true,  false, false, false, true,  false, false, false]
+    odom0_config: [false, false, false, false, false, false, true,  true,  false, false, false, false, false, false, false]
     odom0_differential: false
     imu0: imu/data
     imu0_config:  [false, false, false, false, false, false, false, false, false, false, false, true,  false, false, false]
