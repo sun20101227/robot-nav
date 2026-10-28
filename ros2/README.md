@@ -58,6 +58,14 @@ python3 tools/operator_acceptance.py
 
 验收脚本检查：传感器话题（含 /scan）、遥控开动、松手停车、锁停优先、无锁停心跳即停车、Nav2 到达目标、碰撞监控在方块前停车、实际外廓速度 ≤ 0.10 m/s。2026-10-18：8/8 通过；`operator_acceptance.py` 2026-10-26：20/20 通过。
 
+首次上机只读探针（不调用 `drive_speed`，车轮不动）：
+
+```bash
+python3 ros2/tools/ep_probe.py --conn auto --duration 5
+```
+
+完整上机流程（开机、模式、标定、ToF 映射、安全验证）见 [EP 上机接入清单](../docs/ep-bringup.md)。
+
 无 EP 硬件时验新节点：容器内
 
 ```bash
