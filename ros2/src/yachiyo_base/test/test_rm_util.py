@@ -3,7 +3,7 @@ import math
 
 import pytest
 
-from yachiyo_base.rm_util import calibrate, choose_conn, tof_m
+from yachiyo_base.rm_util import battery_low, calibrate, choose_conn, tilt_exceeded, tof_m
 
 
 def test_tof_valid_and_invalid():
@@ -28,3 +28,16 @@ def test_choose_conn_prefers_usb_then_ap_then_sta():
     assert choose_conn(True, True) == "rndis"
     assert choose_conn(False, True) == "ap"
     assert choose_conn(False, False) == "sta"
+
+
+def test_battery_low_needs_fresh_reading():
+    assert battery_low(10, 1.0, 15) is True
+    assert battery_low(50, 1.0, 15) is False
+    assert battery_low(10, 10.0, 15) is False
+    assert battery_low(-1, 0.1, 15) is False
+
+
+def test_tilt_exceeded():
+    assert tilt_exceeded(0, 0, 30) is False
+    assert tilt_exceeded(31, 0, 30) is True
+    assert tilt_exceeded(0, -45, 30) is True

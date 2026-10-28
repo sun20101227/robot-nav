@@ -22,8 +22,8 @@ from sensor_msgs.msg import BatteryState, Imu, Range
 from diagnostic_msgs.msg import DiagnosticArray, DiagnosticStatus, KeyValue
 from std_srvs.srv import Trigger
 
-from .rm_safety import SafetyState, TEXT, RUNNING
-from .rm_util import calibrate, choose_conn, tof_m
+from .rm_safety import SafetyState, TEXT, RUNNING, LOCKED
+from .rm_util import battery_low, calibrate, choose_conn, tilt_exceeded, tof_m
 
 
 def _clamp(v, lo, hi):
@@ -254,6 +254,8 @@ class RmBase(Node):
         self.odom_vx_scale = float(self.declare_parameter("odom_vx_scale", 1.0).value)
         self.odom_vy_scale = float(self.declare_parameter("odom_vy_scale", 1.0).value)
         self.odom_wz_scale = float(self.declare_parameter("odom_wz_scale", 1.0).value)
+        self.min_battery = float(self.declare_parameter("min_battery_percent", 15.0).value)
+        self.max_tilt = float(self.declare_parameter("max_tilt_deg", 30.0).value)
 
         self.conn_type = conn
         self.safety = SafetyState()
@@ -289,12 +291,29 @@ class RmBase(Node):
         with self._cmd_lock:
             self._cmd = (vx, wz, time.monotonic())
 
+    def _blocked_reason(self):
+        _, (_, pitch, roll), _ = self.link.snapshot()
+        if tilt_exceeded(pitch, roll, self.max_tilt):
+            return f"倾斜超限（pitch {pitch:.0f}°，roll {roll:.0f}°）"
+        bat, age = self.link.battery()
+        if battery_low(bat, age, self.min_battery):
+            return f"电量过低（{bat:.0f}%）"
+        return ""
+
     def _srv_clear(self, req, res):
+        why = self._blocked_reason()
+        if why:
+            res.success, res.message = False, why
+            return res
         ok, msg = self.safety.clear(self.link.alive())
         res.success, res.message = ok, msg
         return res
 
     def _srv_arm(self, req, res):
+        why = self._blocked_reason()
+        if why:
+            res.success, res.message = False, why
+            return res
         ok, msg = self.safety.arm(self.link.alive())
         res.success, res.message = ok, msg
         return res
@@ -305,6 +324,10 @@ class RmBase(Node):
         return res
 
     def _srv_press_start(self, req, res):
+        why = self._blocked_reason()
+        if why:
+            res.success, res.message = False, why
+            return res
         ok, msg = self.safety.press_start(self.link.alive())
         if ok:
             self.get_logger().info("车上屏启动：RUNNING")
@@ -314,6 +337,11 @@ class RmBase(Node):
     # ---------- 20 Hz ----------
     def _tick(self):
         link_ok = self.link.alive()
+        if link_ok and self.safety.state != LOCKED:
+            why = self._blocked_reason()
+            if why:
+                self.safety.lock(why)
+                self.get_logger().warn(why)
         if self.safety.tick(link_ok):
             self.get_logger().warn(self.safety.message)
 
@@ -453,6 +481,7 @@ class RmBase(Node):
         connected, error, age = self.link.status()
         bat, bat_age = self.link.battery()
         tof, tof_age = self.link.tof()
+        _, (_, pitch, roll), _ = self.link.snapshot()
         st = DiagnosticStatus()
         st.name = self.get_name()                 # the operator gateway matches this exact string ("base")
         st.hardware_id = self.conn_type
@@ -470,6 +499,8 @@ class RmBase(Node):
             KeyValue(key="link_error", value=error),
             KeyValue(key="telemetry_age_s", value=f"{age:.2f}"),
             KeyValue(key="battery_percent", value=f"{bat:.0f}" if bat_age < 5.0 and bat >= 0.0 else "unknown"),
+            KeyValue(key="pitch_deg", value=f"{pitch:.1f}"),
+            KeyValue(key="roll_deg", value=f"{roll:.1f}"),
             KeyValue(key="ep_version", value=self.link.version()),
             KeyValue(key="tof_age_s", value=f"{tof_age:.2f}"),
             KeyValue(key="tof_mm", value=",".join(str(v) for v in tof)),

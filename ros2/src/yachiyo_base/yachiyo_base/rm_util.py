@@ -24,3 +24,12 @@ def choose_conn(has_usb, ap_reachable):
     if ap_reachable:
         return "ap"
     return "sta"
+
+
+def battery_low(percent, age_s, min_percent, max_age_s=5.0):
+    """True only when the reading is fresh and the battery is below the limit."""
+    return age_s <= max_age_s and percent >= 0.0 and percent < min_percent
+
+
+def tilt_exceeded(pitch_deg, roll_deg, max_deg):
+    return max(abs(pitch_deg), abs(roll_deg)) > max_deg

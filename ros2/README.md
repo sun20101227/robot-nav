@@ -17,7 +17,7 @@
 
 `nav:=false` 手动模式没有碰撞监控节点，因此 `robot.launch.py` 会把 twist_mux 输出直接接到 `/cmd_vel`；完整栈仍走 `cmd_vel_muxed`。
 
-**安全边界：** EP 没有实体急停输入；`robomaster_base` 的软件状态机 + `drive_speed(timeout=0.5)`（节点/Pi 死了 EP 自己停）+ LD19 碰撞监控是当前的三层保护。EP 自身控制器保护继续有效。
+**安全边界：** EP 没有实体急停输入；`robomaster_base` 的软件状态机 + `drive_speed(timeout=0.5)`（节点/Pi 死了 EP 自己停）+ LD19 碰撞监控是当前的三层保护。EP 自身控制器保护继续有效。香橙派侧还补了低电量锁停（默认 <15%）和倾斜锁停（默认 pitch/roll >30°），参数 `min_battery_percent`、`max_tilt_deg`。
 
 ## 真车：香橙派 5 Plus / Debian（容器）
 
