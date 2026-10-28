@@ -65,7 +65,7 @@ class Client(object):
             try:
                 self._conn = conn.Connection(config.ROBOT_DEFAULT_LOCAL_WIFI_ADDR,
                                              config.ROBOT_DEFAULT_WIFI_ADDR,
-                                             protocol=config.DEFAULT_CONN_PROTO)
+                                             protocol=config.DEFAULT_PROTO_TYPE)
             except Exception as e:
                 logger.error('Client: __init__, create Connection, exception: {0}'.format(e))
                 self._conn = None

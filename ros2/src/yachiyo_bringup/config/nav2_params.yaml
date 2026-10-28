@@ -225,5 +225,11 @@ collision_monitor:
       visualize: True
       polygon_pub_topic: "polygon_slowdown"
       enabled: True
-    observation_sources: ["scan"]
+    # EP ToF channels are published as range/RF|RB|LF|LB. Set enabled: True (and add the topics to the costmap
+    # range_layer) after verifying the direction mapping on the car; until then they stay disabled.
+    observation_sources: ["scan", "sonar_RF", "sonar_RB", "sonar_LF", "sonar_LB"]
     scan: {type: "scan", topic: "scan", min_height: 0.0, max_height: 1.0, enabled: True}
+    sonar_RF: {type: "range", topic: "range/RF", obstacles_angle: 0.05, enabled: False}
+    sonar_RB: {type: "range", topic: "range/RB", obstacles_angle: 0.05, enabled: False}
+    sonar_LF: {type: "range", topic: "range/LF", obstacles_angle: 0.05, enabled: False}
+    sonar_LB: {type: "range", topic: "range/LB", obstacles_angle: 0.05, enabled: False}

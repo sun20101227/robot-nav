@@ -91,6 +91,18 @@ if command -v docker >/dev/null 2>&1 && [ "$(docker inspect -f '{{.State.Running
   else
     warn "/odom absent (EP not connected or link down)"
   fi
+  if timeout 10 docker exec "$container" bash -lc \
+      'source /opt/ros/jazzy/setup.bash; source /ws/install/setup.bash; timeout 8 ros2 topic echo --once /battery_state sensor_msgs/msg/BatteryState' >/dev/null 2>&1; then
+    pass "/battery_state publishing"
+  else
+    warn "/battery_state absent (EP not connected)"
+  fi
+  if timeout 10 docker exec "$container" bash -lc \
+      'source /opt/ros/jazzy/setup.bash; source /ws/install/setup.bash; timeout 8 ros2 topic echo --once /range/RF sensor_msgs/msg/Range' >/dev/null 2>&1; then
+    pass "/range/RF publishing (EP ToF)"
+  else
+    warn "/range/RF absent (EP ToF not connected or disabled)"
+  fi
 fi
 
 newest=$(find "${BAG_DIR:-$HOME/bags}" -mindepth 1 -maxdepth 1 -type d -name 'run-*' 2>/dev/null | sort | tail -1)

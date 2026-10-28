@@ -33,6 +33,7 @@ exec docker run --rm \
   -v "${YACHIYO_DATA_VOLUME}:/root/.local/share/yachiyo_operator" \
   -e RM_CONN \
   -e RM_SN \
+  -e RM_IP \
   -e LIDAR_PORT \
   -e NAV \
   -e OPERATOR_HOSTS \

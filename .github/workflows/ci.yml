@@ -1,0 +1,43 @@
+name: checks
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  python:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install test deps
+        run: pip install pytest pyyaml
+      - name: Unit tests
+        env:
+          PYTHONPATH: ros2/src/yachiyo_base:ros2/src/yachiyo_operator
+        run: pytest -q ros2/src/yachiyo_base/test ros2/src/yachiyo_operator/test
+      - name: Compile all Python
+        run: python -m compileall -q ros2/src ros2/tools ros2/third_party/robomaster-sdk/src
+      - name: Validate ROS YAML
+        run: |
+          python - <<'PY'
+          import glob
+          import yaml
+          files = glob.glob("ros2/src/yachiyo_bringup/config/*.yaml")
+          for path in files:
+              with open(path, encoding="utf-8") as f:
+                  yaml.safe_load(f)
+          print(f"{len(files)} yaml files ok")
+          PY
+      - name: Shell syntax
+        run: |
+          for f in ros2/deploy/*.sh ros2/deploy/debian/*.sh ros2/tools/*.sh; do
+            bash -n "$f"
+          done
+      - name: Web JS syntax
+        run: |
+          for f in ros2/src/yachiyo_operator/web/*.js; do
+            node --check "$f"
+          done
