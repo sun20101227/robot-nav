@@ -5,6 +5,7 @@ let token = store.get('yachiyoToken');
 let state = null, map = null, image = null, mapRevision = -1, transform = null;
 let lease = null, sequence = 0, queue = Promise.resolve(), heartbeat = null;
 let manualTimer = null;
+let pollFails = 0;
 // Skid-steer: the stick's vertical axis is forward speed, the horizontal axis is turning. No lateral motion.
 const drive = { vx: 0, vy: 0, w: 0, active: false };
 
@@ -122,8 +123,19 @@ $('map').addEventListener('click', e => {
   send('selectTarget', [[rx, ry]]).catch(() => {});
 });
 
-// ---------- manual drive (hold to move, release stops; the server clamps to 0.10 m/s and 0.30 rad/s) ----------
-const pushDrive = () => send('manualDrive', [drive.vx, drive.w, drive.vy]).catch(() => stopManual());
+// ---------- manual drive (hold to move, release stops; the server clamps to 0.10 m/s and 0.28 rad/s) ----------
+// Drop stale 10 Hz ticks instead of queueing them: on a slow link the queue would keep driving after release.
+// A zero command is never dropped.
+let driveInFlight = false;
+const pushDrive = () => {
+  if (!lease) return;
+  const stopping = !drive.vx && !drive.vy && !drive.w;
+  if (driveInFlight && !stopping) return;
+  driveInFlight = true;
+  send('manualDrive', [drive.vx, drive.w, drive.vy])
+    .catch(() => stopManual())
+    .finally(() => { driveInFlight = false; });
+};
 function syncDrive() {
   if (drive.active && !manualTimer) { pushDrive(); manualTimer = setInterval(pushDrive, 100); }
   if (!drive.active && manualTimer) { clearInterval(manualTimer); manualTimer = null; pushDrive(); } // explicit zero on release
@@ -131,6 +143,17 @@ function syncDrive() {
 function centreStick() { const s = $('joy').querySelector('.stick'); s.style.left = '58px'; s.style.top = '58px'; }
 function stopManual() { clearInterval(manualTimer); manualTimer = null; Object.assign(drive, { vx: 0, vy: 0, w: 0, active: false }); centreStick(); }
 $('manual-start').addEventListener('click', () => send('startManual').catch(() => {}));
+$('quick-start').addEventListener('click', async () => {
+  // clear -> arm -> press the on-board start, waiting for the MCU to report each step.
+  try {
+    await send('clearFaults');
+    await new Promise(r => setTimeout(r, 1500));
+    await send('startManual');
+    await new Promise(r => setTimeout(r, 1500));
+    await send('pressStart');
+    message('已启动，可以按住摇杆');
+  } catch (e) { /* send() shows the refusal */ }
+});
 const canDrive = () => Boolean(lease && state?.nav?.manual);
 (function joystick() {
   const pad = $('joy'), stick = pad.querySelector('.stick');
@@ -139,8 +162,10 @@ const canDrive = () => Boolean(lease && state?.nav?.manual);
     let dx = e.clientX - r.left - cx, dy = e.clientY - r.top - cy; const d = Math.hypot(dx, dy), lim = 58;
     if (d > lim) { dx *= lim / d; dy *= lim / d; }
     stick.style.left = `${58 + dx}px`; stick.style.top = `${58 + dy}px`;
-    drive.vx = Math.round(-dy / lim * 100) / 1000;   // up = forward, max 0.10 m/s
-    drive.vy = Math.round(-dx / lim * 100) / 1000;   // left = strafe left (mecanum)
+    let nx = -dy / lim, ny = -dx / lim;              // up = forward, left = strafe left (mecanum)
+    if (Math.hypot(nx, ny) < 0.12) { nx = 0; ny = 0; }  // dead zone: no creep from a resting thumb
+    drive.vx = Math.round(nx * 100) / 1000;          // max 0.10 m/s
+    drive.vy = Math.round(ny * 100) / 1000;
     drive.w = 0;
   };
   const end = () => { drive.active = false; drive.vx = 0; drive.vy = 0; drive.w = 0; centreStick(); syncDrive(); };
@@ -191,7 +216,12 @@ function render() {
   if ($('bat')) $('bat').textContent = mcu.batteryPercent ? `${mcu.batteryPercent}%` : '—';
   if ($('pose')) $('pose').textContent = nav.pose ? `x ${nav.pose.x.toFixed(2)}  y ${nav.pose.y.toFixed(2)}` : '—';
   if ($('yaw')) $('yaw').textContent = nav.pose ? `${(nav.pose.yaw * 180 / Math.PI).toFixed(0)}°` : '—';
-  if ($('manual-state')) $('manual-state').textContent = nav.mcuState === 'RUNNING' ? '底盘可动' : (nav.mcuText || '底盘未启动');
+  if ($('manual-state')) {
+    const live = drive.active
+      ? `前 ${drive.vx.toFixed(2)}  横 ${drive.vy.toFixed(2)}  转 ${drive.w.toFixed(2)}`
+      : (nav.mcuState === 'RUNNING' ? '底盘可动' : (nav.mcuText || '底盘未启动'));
+    $('manual-state').textContent = live;
+  }
   $('joy').classList.toggle('disabled', !canDrive());
   const goal = state.pendingGoal;
   $('goal').classList.toggle('hidden', !goal);
@@ -218,11 +248,15 @@ async function poll() {
   if (!token) return;
   try {
     state = await api('/api/state', { token });
+    pollFails = 0;
     if (lease && !state.lease?.yours) dropLease();
     await loadMap(); render();
   } catch (e) {
-    message(e.message);
     if (e.status === 401) { token = null; store.set('yachiyoToken', null); dropLease(); show('pair'); }
+    else {
+      pollFails += 1;
+      message(pollFails >= 3 ? '与小车失去连接，正在重试…' : e.message);
+    }
   }
 }
 let pollTimer = null;
