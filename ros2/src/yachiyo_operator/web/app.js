@@ -144,14 +144,12 @@ function centreStick() { const s = $('joy').querySelector('.stick'); s.style.lef
 function stopManual() { clearInterval(manualTimer); manualTimer = null; Object.assign(drive, { vx: 0, vy: 0, w: 0, active: false }); centreStick(); }
 $('manual-start').addEventListener('click', () => send('startManual').catch(() => {}));
 $('quick-start').addEventListener('click', async () => {
-  // clear -> arm -> press the on-board start, waiting for the MCU to report each step.
+  // clear -> arm only. Starting stays a physical act: slide, then the button on the car.
   try {
     await send('clearFaults');
     await new Promise(r => setTimeout(r, 1500));
     await send('startManual');
-    await new Promise(r => setTimeout(r, 1500));
-    await send('pressStart');
-    message('已启动，可以按住摇杆');
+    message('已清锁并布防；请在车上屏按启动');
   } catch (e) { /* send() shows the refusal */ }
 });
 const canDrive = () => Boolean(lease && state?.nav?.manual);

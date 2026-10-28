@@ -103,6 +103,19 @@ if command -v docker >/dev/null 2>&1 && [ "$(docker inspect -f '{{.State.Running
   else
     warn "/range/RF absent (EP ToF not connected or disabled)"
   fi
+  # The base diagnostics carry per-feed freshness; a stale feed now locks the chassis, so surface it here.
+  diag=$(timeout 12 docker exec "$container" bash -lc \
+      'source /opt/ros/jazzy/setup.bash; source /ws/install/setup.bash; timeout 8 ros2 topic echo --once /diagnostics diagnostic_msgs/msg/DiagnosticArray' 2>/dev/null || true)
+  if echo "$diag" | grep -q "name: base"; then
+    pass "base diagnostics present"
+    for key in attitude_valid position_valid envelope_scale; do
+      echo "$diag" | grep -q "key: $key" && pass "diagnostics has $key" \
+        || warn "diagnostics missing $key (image built before the hardening)"
+    done
+    echo "$diag" | grep -A1 "key: attitude_valid" | grep -q "False" && warn "attitude stale now (chassis would be locked)"
+  else
+    warn "/diagnostics from base absent (EP not connected)"
+  fi
   if timeout 10 docker exec "$container" bash -lc \
       'source /opt/ros/jazzy/setup.bash; source /ws/install/setup.bash; timeout 8 ros2 topic echo --once /map nav_msgs/msg/OccupancyGrid' >/dev/null 2>&1; then
     pass "/map publishing (map_server or SLAM)"
