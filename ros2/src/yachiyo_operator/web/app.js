@@ -143,6 +143,7 @@ function syncDrive() {
 function centreStick() { const s = $('joy').querySelector('.stick'); s.style.left = '58px'; s.style.top = '58px'; }
 function stopManual() { clearInterval(manualTimer); manualTimer = null; Object.assign(drive, { vx: 0, vy: 0, w: 0, active: false }); centreStick(); }
 $('manual-start').addEventListener('click', () => send('startManual').catch(() => {}));
+$('jump-manual').addEventListener('click', () => $('manual').scrollIntoView({ behavior: 'smooth', block: 'start' }));
 $('quick-start').addEventListener('click', async () => {
   // clear -> arm only. Starting stays a physical act: slide, then the button on the car.
   try {
