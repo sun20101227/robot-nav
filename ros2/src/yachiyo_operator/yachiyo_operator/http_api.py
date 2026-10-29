@@ -82,6 +82,7 @@ class Gateway:
         self.password_file = password_file
         self.sessions = {}          # sha256(session token) -> (role, expiry)
         self.login_hits = {}        # client ip -> [timestamps]
+        self.login_fails = {}       # client ip -> (consecutive failures, next attempt time)
         self._lock = threading.Lock()
         # A fixed list, or a callable such as LocalHosts that returns the current set.
         self.allowed_hosts = allowed_hosts if callable(allowed_hosts) else set(allowed_hosts)
@@ -93,6 +94,9 @@ class Gateway:
     def _login_allowed(self, client_ip: str) -> bool:
         now = time.time()
         with self._lock:
+            _, next_at = self.login_fails.get(client_ip, (0, 0.0))
+            if now < next_at:
+                return False
             hits = [t for t in self.login_hits.get(client_ip, []) if now - t < 60]
             if len(hits) >= LOGIN_MAX_PER_MIN:
                 self.login_hits[client_ip] = hits
@@ -100,6 +104,19 @@ class Gateway:
             hits.append(now)
             self.login_hits[client_ip] = hits
             return True
+
+    def _note_login_failure(self, client_ip: str) -> None:
+        """Exponential backoff per source: 1 s, 2 s, 4 s ... capped at 60 s."""
+        now = time.time()
+        with self._lock:
+            count = self.login_fails.get(client_ip, (0, 0.0))[0] + 1
+            delay = min(60.0, 2.0 ** min(count - 1, 6))
+            self.login_fails[client_ip] = (count, now + delay)
+
+    def _note_login_success(self, client_ip: str) -> None:
+        with self._lock:
+            self.login_fails.pop(client_ip, None)
+            self.login_hits.pop(client_ip, None)
 
     def _issue_session(self, role: str = "controller") -> str:
         token = secrets.token_hex(32)
@@ -146,9 +163,9 @@ class Gateway:
         digest = hashlib.pbkdf2_hmac("sha256", password.encode(), salt, PBKDF2_ROUNDS).hex()
         tmp = self.password_file + ".tmp"
         os.makedirs(os.path.dirname(self.password_file) or ".", exist_ok=True)
-        with open(tmp, "w", encoding="utf-8") as f:
+        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
             json.dump({"salt": salt.hex(), "hash": digest, "rounds": PBKDF2_ROUNDS}, f)
-        os.chmod(tmp, 0o600)
         os.replace(tmp, self.password_file)
 
     # ---------- request handling (transport independent, so it can be tested directly) ----------
@@ -200,7 +217,9 @@ class Gateway:
                 if not isinstance(b, dict) or not isinstance(b.get("password"), str):
                     return self._error(422, "密码格式不正确")
                 if not self._check_password(b["password"]):
+                    self._note_login_failure(client_ip)
                     return self._error(401, "密码错误")
+                self._note_login_success(client_ip)
                 return self._json(200, {"token": self._issue_session("controller"), "role": "controller",
                                         "expiresInS": SESSION_TTL_S})
             m = BEARER.match(headers.get("authorization") or "")
