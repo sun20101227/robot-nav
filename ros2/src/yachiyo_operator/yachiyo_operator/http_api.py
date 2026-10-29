@@ -10,6 +10,7 @@ import json
 import os
 import re
 import secrets
+import time
 import socket
 import subprocess
 import threading
@@ -17,10 +18,12 @@ import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Callable, Iterable, Optional
 
-from .core import Authority, AuthorityError
+from .core import Authority, AuthorityError, Identity
 
 MAX_BODY = 262_144
 PBKDF2_ROUNDS = 120_000
+SESSION_TTL_S = 12 * 3600
+LOGIN_MAX_PER_MIN = 5
 STATIC_FILES = {"/": "index.html", "/index.html": "index.html", "/display.html": "display.html",
                 "/app.js": "app.js", "/display.js": "display.js", "/common.js": "common.js", "/style.css": "style.css"}
 CSP = ("default-src 'self'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self' data:; "
@@ -77,6 +80,9 @@ class Gateway:
         self.authority = authority
         self.web_dir = web_dir
         self.password_file = password_file
+        self.sessions = {}          # sha256(session token) -> (role, expiry)
+        self.login_hits = {}        # client ip -> [timestamps]
+        self._lock = threading.Lock()
         # A fixed list, or a callable such as LocalHosts that returns the current set.
         self.allowed_hosts = allowed_hosts if callable(allowed_hosts) else set(allowed_hosts)
         self.map_view = map_view
@@ -84,6 +90,35 @@ class Gateway:
         self.server: Optional[ThreadingHTTPServer] = None
 
     # ---------- password login ----------
+    def _login_allowed(self, client_ip: str) -> bool:
+        now = time.time()
+        with self._lock:
+            hits = [t for t in self.login_hits.get(client_ip, []) if now - t < 60]
+            if len(hits) >= LOGIN_MAX_PER_MIN:
+                self.login_hits[client_ip] = hits
+                return False
+            hits.append(now)
+            self.login_hits[client_ip] = hits
+            return True
+
+    def _issue_session(self, role: str = "controller") -> str:
+        token = secrets.token_hex(32)
+        digest = hashlib.sha256(token.encode()).hexdigest()
+        now = time.time()
+        with self._lock:
+            self.sessions = {k: v for k, v in self.sessions.items() if v[1] > now}
+            self.sessions[digest] = (role, now + SESSION_TTL_S)
+        return token
+
+    def _session_identity(self, token: str):
+        digest = hashlib.sha256(token.encode()).hexdigest()
+        now = time.time()
+        with self._lock:
+            entry = self.sessions.get(digest)
+            if not entry or entry[1] <= now:
+                self.sessions.pop(digest, None)
+                return None
+            return Identity(role=entry[0], key=digest)
     def _read_password(self):
         try:
             with open(self.password_file, encoding="utf-8") as f:
@@ -117,7 +152,7 @@ class Gateway:
         os.replace(tmp, self.password_file)
 
     # ---------- request handling (transport independent, so it can be tested directly) ----------
-    def handle(self, method: str, raw_path: str, headers, read_body: Callable[[int], bytes]):
+    def handle(self, method: str, raw_path: str, headers, read_body: Callable[[int], bytes], client_ip: str = ""):
         """Returns (status, content_type, body_bytes, cache_control)."""
         try:
             host = headers.get("host") or ""
@@ -159,14 +194,19 @@ class Gateway:
             # Password login: the only unauthenticated credential check besides pairing.
             if path == "/api/login" and method == "POST":
                 a.rate_limit("login", 8)
+                if not self._login_allowed(client_ip):
+                    return self._error(429, "尝试次数过多，请一分钟后再试")
                 b = body()
                 if not isinstance(b, dict) or not isinstance(b.get("password"), str):
                     return self._error(422, "密码格式不正确")
                 if not self._check_password(b["password"]):
                     return self._error(401, "密码错误")
-                return self._json(200, {"token": a.cred.controller, "role": "controller"})
+                return self._json(200, {"token": self._issue_session("controller"), "role": "controller",
+                                        "expiresInS": SESSION_TTL_S})
             m = BEARER.match(headers.get("authorization") or "")
             ident = a.identify(m.group(1) if m else None)
+            if ident is None and m:
+                ident = self._session_identity(m.group(1))
             if ident is None:
                 return self._error(401, "请输入有效令牌或完成手机配对")
             exempt = method == "POST" and (path == "/api/stop" or (ident.role == "assistant" and path == "/api/assistant/stop"))
@@ -200,8 +240,8 @@ class Gateway:
                     return self._error(403, "只有控制端可以设置密码")
                 b = body()
                 pwd = b.get("password") if isinstance(b, dict) else None
-                if not isinstance(pwd, str) or len(pwd) < 4:
-                    return self._error(422, "密码至少 4 位")
+                if not isinstance(pwd, str) or len(pwd) < 8:
+                    return self._error(422, "密码至少 8 位")
                 self._set_password(pwd)
                 return self._json(200, {"ok": True})
             if path == "/api/stop" and method == "POST":
@@ -260,7 +300,8 @@ class Gateway:
 
             def _run(self):
                 headers = {k.lower(): v for k, v in self.headers.items()}
-                status, ctype, data, cache = gateway.handle(self.command, self.path, headers, self.rfile.read)
+                status, ctype, data, cache = gateway.handle(self.command, self.path, headers, self.rfile.read,
+                                                            client_ip=self.client_address[0])
                 self.send_response(status)
                 self.send_header("Content-Type", ctype)
                 self.send_header("Content-Length", str(len(data)))
