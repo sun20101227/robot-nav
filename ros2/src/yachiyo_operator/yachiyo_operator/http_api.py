@@ -4,9 +4,12 @@ Same-origin only (Host allow-list, Origin / Sec-Fetch-Site checks), no query str
 every write needs X-Robot-Request: 1, every identity is rate limited (lock-stop is exempt), and the pages are a
 fixed allow-list served with a strict CSP. Tokens never appear in logs.
 """
+import hashlib
+import hmac
 import json
 import os
 import re
+import secrets
 import socket
 import subprocess
 import threading
@@ -17,6 +20,7 @@ from typing import Callable, Iterable, Optional
 from .core import Authority, AuthorityError
 
 MAX_BODY = 262_144
+PBKDF2_ROUNDS = 120_000
 STATIC_FILES = {"/": "index.html", "/index.html": "index.html", "/display.html": "display.html",
                 "/app.js": "app.js", "/display.js": "display.js", "/common.js": "common.js", "/style.css": "style.css"}
 CSP = ("default-src 'self'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self' data:; "
@@ -68,14 +72,49 @@ class LocalHosts:
 
 class Gateway:
     def __init__(self, authority: Authority, web_dir: str, allowed_hosts,
-                 map_view: Callable[[], dict], sim_control: Optional[Callable[[str, dict], None]] = None):
+                 map_view: Callable[[], dict], sim_control: Optional[Callable[[str, dict], None]] = None,
+                 password_file: str = ""):
         self.authority = authority
         self.web_dir = web_dir
+        self.password_file = password_file
         # A fixed list, or a callable such as LocalHosts that returns the current set.
         self.allowed_hosts = allowed_hosts if callable(allowed_hosts) else set(allowed_hosts)
         self.map_view = map_view
         self.sim_control = sim_control
         self.server: Optional[ThreadingHTTPServer] = None
+
+    # ---------- password login ----------
+    def _read_password(self):
+        try:
+            with open(self.password_file, encoding="utf-8") as f:
+                return json.load(f)
+        except (OSError, ValueError):
+            return None
+
+    def _check_password(self, password: str) -> bool:
+        data = self._read_password()
+        if not data:
+            return False
+        try:
+            salt = bytes.fromhex(data["salt"])
+            rounds = int(data.get("rounds", PBKDF2_ROUNDS))
+            expected = data["hash"]
+        except (KeyError, TypeError, ValueError):
+            return False
+        digest = hashlib.pbkdf2_hmac("sha256", password.encode(), salt, rounds).hex()
+        return hmac.compare_digest(digest, expected)
+
+    def _set_password(self, password: str) -> None:
+        if not self.password_file:
+            raise OSError("未配置密码文件路径")
+        salt = secrets.token_bytes(16)
+        digest = hashlib.pbkdf2_hmac("sha256", password.encode(), salt, PBKDF2_ROUNDS).hex()
+        tmp = self.password_file + ".tmp"
+        os.makedirs(os.path.dirname(self.password_file) or ".", exist_ok=True)
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump({"salt": salt.hex(), "hash": digest, "rounds": PBKDF2_ROUNDS}, f)
+        os.chmod(tmp, 0o600)
+        os.replace(tmp, self.password_file)
 
     # ---------- request handling (transport independent, so it can be tested directly) ----------
     def handle(self, method: str, raw_path: str, headers, read_body: Callable[[int], bytes]):
@@ -117,6 +156,15 @@ class Gateway:
             if path == "/api/pair/status" and method == "POST":
                 a.rate_limit("pair-status", 10)
                 return self._json(200, a.pair_status(body()))
+            # Password login: the only unauthenticated credential check besides pairing.
+            if path == "/api/login" and method == "POST":
+                a.rate_limit("login", 8)
+                b = body()
+                if not isinstance(b, dict) or not isinstance(b.get("password"), str):
+                    return self._error(422, "密码格式不正确")
+                if not self._check_password(b["password"]):
+                    return self._error(401, "密码错误")
+                return self._json(200, {"token": a.cred.controller, "role": "controller"})
             m = BEARER.match(headers.get("authorization") or "")
             ident = a.identify(m.group(1) if m else None)
             if ident is None:
@@ -147,6 +195,15 @@ class Gateway:
                 return self._error(403, "只读身份不能操作")
             if path == "/api/logs" and method == "GET":
                 return self._json(200, a.logs())
+            if path == "/api/login/set" and method == "POST":
+                if ident.role != "controller":
+                    return self._error(403, "只有控制端可以设置密码")
+                b = body()
+                pwd = b.get("password") if isinstance(b, dict) else None
+                if not isinstance(pwd, str) or len(pwd) < 4:
+                    return self._error(422, "密码至少 4 位")
+                self._set_password(pwd)
+                return self._json(200, {"ok": True})
             if path == "/api/stop" and method == "POST":
                 return self._json(200, a.soft_stop(ident, body()))
             if path == "/api/lease" and method == "POST":

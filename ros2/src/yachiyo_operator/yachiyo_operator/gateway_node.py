@@ -124,7 +124,9 @@ class OperatorGateway(Node):
         self.create_timer(0.1, self._heartbeat, callback_group=MutuallyExclusiveCallbackGroup())
         self.create_timer(0.05, self.authority.tick, callback_group=MutuallyExclusiveCallbackGroup())
         self.create_timer(0.2, self._update_pose)
-        self.http = Gateway(self.authority, web_dir, hosts, self.map_view, self._sim_control if self.simulation else None)
+        self.http = Gateway(self.authority, web_dir, hosts, self.map_view,
+                            self._sim_control if self.simulation else None,
+                            password_file=os.path.join(data_dir, "password.json"))
         self.http.start(bind, port)
         self.get_logger().info(f"操作网关：http://{bind}:{port}/ （{'仿真' if self.simulation else '实车'}；令牌在 {data_dir}，不在日志中显示）")
 

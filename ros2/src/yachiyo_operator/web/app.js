@@ -17,6 +17,20 @@ function message(text) { $('reason').textContent = text; }
 let notice = '', noticeUntil = 0;
 function flash(text) { notice = text; noticeUntil = Date.now() + 4000; message(text); }
 
+// ---------- password login ----------
+$('pwd-form').addEventListener('submit', async e => {
+  e.preventDefault();
+  const pwd = $('pwd').value;
+  if (!pwd) { $('pwd-msg').textContent = '请输入密码'; return; }
+  try {
+    const r = await api('/api/login', { method: 'POST', body: { password: pwd } });
+    token = r.token; store.set('yachiyoToken', token); $('pwd').value = ''; $('pwd-msg').textContent = '';
+    start();
+  } catch (err) {
+    $('pwd-msg').textContent = err.status === 401 ? '密码错误' : err.message;
+  }
+});
+
 // ---------- pairing ----------
 $('pair-submit').addEventListener('click', async () => {
   const code = $('pair-code').value.trim(), device = $('pair-device').value.trim() || '手机';
