@@ -22,7 +22,7 @@ from .core import Authority, AuthorityError, Identity
 
 MAX_BODY = 262_144
 PBKDF2_ROUNDS = 120_000
-SESSION_TTL_S = 12 * 3600
+SESSION_TTL_S = 4 * 3600
 LOGIN_MAX_PER_MIN = 5
 STATIC_FILES = {"/": "index.html", "/index.html": "index.html", "/display.html": "display.html",
                 "/app.js": "app.js", "/display.js": "display.js", "/common.js": "common.js", "/style.css": "style.css"}
@@ -97,6 +97,11 @@ class Gateway:
             _, next_at = self.login_fails.get(client_ip, (0, 0.0))
             if now < next_at:
                 return False
+            # Drop stale sources so a long uptime does not grow these maps without bound.
+            for ip in [k for k, v in self.login_hits.items() if not v or now - max(v) >= 60]:
+                self.login_hits.pop(ip, None)
+            for ip in [k for k, v in self.login_fails.items() if v[1] <= now and v[0] == 0]:
+                self.login_fails.pop(ip, None)
             hits = [t for t in self.login_hits.get(client_ip, []) if now - t < 60]
             if len(hits) >= LOGIN_MAX_PER_MIN:
                 self.login_hits[client_ip] = hits
@@ -254,6 +259,12 @@ class Gateway:
                 return self._error(403, "只读身份不能操作")
             if path == "/api/logs" and method == "GET":
                 return self._json(200, a.logs())
+            if path == "/api/logout" and method == "POST":
+                body()
+                if len(ident.key) == 64:
+                    with self._lock:
+                        self.sessions.pop(ident.key, None)
+                return self._json(200, {"ok": True})
             if path == "/api/login/set" and method == "POST":
                 if ident.role != "controller":
                     return self._error(403, "只有控制端可以设置密码")
@@ -262,6 +273,8 @@ class Gateway:
                 if not isinstance(pwd, str) or len(pwd) < 8:
                     return self._error(422, "密码至少 8 位")
                 self._set_password(pwd)
+                with self._lock:
+                    self.sessions.clear()
                 return self._json(200, {"ok": True})
             if path == "/api/stop" and method == "POST":
                 return self._json(200, a.soft_stop(ident, body()))

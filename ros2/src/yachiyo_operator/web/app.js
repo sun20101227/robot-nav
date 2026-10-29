@@ -31,6 +31,23 @@ $('pwd-form').addEventListener('submit', async e => {
   }
 });
 
+// ---------- change password ----------
+$('pwd-save').addEventListener('click', async () => {
+  const a = $('new-pwd').value, b = $('new-pwd2').value;
+  const msgEl = $('pwd-save-msg');
+  if (a.length < 8) { msgEl.textContent = '新密码至少 8 位'; return; }
+  if (a !== b) { msgEl.textContent = '两次输入不一致'; return; }
+  try {
+    await api('/api/login/set', { method: 'POST', token, body: { password: a } });
+    $('new-pwd').value = ''; $('new-pwd2').value = '';
+    msgEl.textContent = '已修改，正在退出，请用新密码重新登录';
+    setTimeout(() => {
+      token = null; store.set('yachiyoToken', null); dropLease(); show('pair');
+      $('pwd-msg').textContent = '请用新密码登录';
+    }, 1500);
+  } catch (e) { msgEl.textContent = e.message; }
+});
+
 // ---------- pairing ----------
 $('pair-submit').addEventListener('click', async () => {
   const code = $('pair-code').value.trim(), device = $('pair-device').value.trim() || '手机';

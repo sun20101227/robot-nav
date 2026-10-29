@@ -83,6 +83,17 @@
     <p class="muted">摇杆上下：前进后退；左右：横移（EP 麦轮）。转向用下面的按钮。外廓速度不超过 0.10 m/s。</p>
   </div>
 
+  <div id="account" class="panel">
+    <h2>账户</h2>
+    <details>
+      <summary class="muted">修改密码</summary>
+      <div class="row" data-gap><input id="new-pwd" type="password" autocomplete="new-password" placeholder="新密码（至少 8 位）" class="grow"></div>
+      <div class="row"><input id="new-pwd2" type="password" autocomplete="new-password" placeholder="再输一次" class="grow"></div>
+      <div class="row"><button id="pwd-save" class="primary" type="button">保存</button></div>
+      <p id="pwd-save-msg" class="muted">修改后所有已登录设备需要重新登录。</p>
+    </details>
+  </div>
+
   <div id="controller-tools" class="panel hidden">
     <h2>手机配对（仅车上屏）</h2>
     <div class="row"><button id="pair-open" type="button">开放配对 60 秒</button><span id="pair-code-show" class="code"></span></div>
