@@ -151,12 +151,22 @@ def _exact(body, keys, required=None):
 
 
 class Authority:
-    MAX_TELEOP_MPS = 0.10
-    MAX_TELEOP_RADPS = 0.30
+    # Speed limit (outline speed |v| + |w|*R, m/s) chosen on the page within [MIN, ceiling]. Every boot starts at the
+    # default; above HIGH the page must send a second confirmation. The base controller enforces it again.
+    MIN_SPEED_MPS = 0.05
+    HIGH_SPEED_MPS = 0.50
+    ENVELOPE_RADIUS_M = 0.35
+    TELEOP_RADPS = (0.30, 1.50)       # joystick turn rate: limit/R, kept within this range
 
     def __init__(self, robot, credentials: Credentials, now_ms: Callable[[], int], local_lease_ms: int = 1500,
-                 remote_lease_ms: int = 500, simulation: bool = False):
+                 remote_lease_ms: int = 500, simulation: bool = False, speed_default_mps: float = 0.10,
+                 speed_ceiling_mps: float = 3.5):
         self.robot = robot
+        if not 0 < speed_default_mps <= speed_ceiling_mps:
+            raise ValueError("speed_default_mps must be in (0, speed_ceiling_mps]")
+        self.speed_default, self.speed_ceiling = float(speed_default_mps), float(speed_ceiling_mps)
+        self.speed = self.speed_default
+        robot.set_speed_limit(self.speed)
         self.cred = credentials
         self.now = now_ms
         self.local_lease_ms, self.remote_lease_ms = local_lease_ms, remote_lease_ms
@@ -384,9 +394,21 @@ class Authority:
                 if snap.get("mcuState") != "RUNNING":
                     raise AuthorityError(409, "下位机未运行：请先清锁、滑动启动并在车上屏按启动")
                 self.robot.cancel()
-                self.robot.teleop(max(-self.MAX_TELEOP_MPS, min(self.MAX_TELEOP_MPS, vx)),
-                                  max(-self.MAX_TELEOP_RADPS, min(self.MAX_TELEOP_RADPS, w)))
+                vmax, wmax = self._teleop_limits()
+                self.robot.teleop(max(-vmax, min(vmax, vx)), max(-wmax, min(wmax, w)))
                 l.expires = now + l.ttl_ms
+            elif action == "setSpeed":
+                if len(args) not in (1, 2) or (len(args) == 2 and args[1] != "high-speed-confirmed"):
+                    raise AuthorityError(422, "速度指令应为 [m/s] 或 [m/s, \"high-speed-confirmed\"]")
+                v = round(_num(args[0]), 2)
+                if not self.MIN_SPEED_MPS <= v <= self.speed_ceiling:
+                    raise AuthorityError(422, f"速度应在 {self.MIN_SPEED_MPS:.2f}–{self.speed_ceiling:.2f} m/s 之间")
+                if v > self.HIGH_SPEED_MPS and len(args) != 2:
+                    raise AuthorityError(422, f"超过 {self.HIGH_SPEED_MPS:.1f} m/s 需要在页面上二次确认")
+                self.speed = v
+                self.robot.set_speed_limit(v)
+                self.message = f"速度上限已设为 {v:.2f} m/s"
+                self._log("speed", self.message)
             elif action == "pause":
                 no_args(); self.robot.cancel(); self.start_pending = False; self.message = "已暂停（导航已取消）"
             elif action == "acceptGoal":
@@ -516,6 +538,10 @@ class Authority:
             self._stop("助手请求软件锁停；不是实体急停")
         return self.assistant_state()
 
+    def _teleop_limits(self):
+        lo, hi = self.TELEOP_RADPS
+        return self.speed, max(lo, min(hi, self.speed / self.ENVELOPE_RADIUS_M))
+
     def _require_clear(self, point, status):
         """Every goal, picked on a page or proposed by the assistant, must leave room for the car on the map."""
         problem = self.robot.check_goal(point[0], point[1])
@@ -542,7 +568,10 @@ class Authority:
             out = {"bootId": self.boot_id, "mode": "network-simulation" if self.simulation else "hardware",
                    "hardwareEnabled": not self.simulation, "nav": nav, "pendingGoal": self._goal_view(),
                    "you": {"role": ident.role, **({"deviceId": ident.device_id} if ident.device_id else {})},
-                   "lease": None}
+                   "lease": None,
+                   "speed": {"limitMps": self.speed, "defaultMps": self.speed_default, "ceilingMps": self.speed_ceiling,
+                             "minMps": self.MIN_SPEED_MPS, "confirmAboveMps": self.HIGH_SPEED_MPS,
+                             "teleopRadps": self._teleop_limits()[1]}}
             if self.lease:
                 out["lease"] = {"owner": self.lease.owner, "role": self.lease.role,
                                 "remainingMs": max(0, self.lease.expires - now),

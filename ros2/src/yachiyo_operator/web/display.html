@@ -7,21 +7,40 @@
 <link rel="stylesheet" href="/style.css">
 <script type="module" src="/display.js"></script>
 </head>
-<body class="display">
-<section id="login" class="panel hidden">
-  <h2>只读状态屏</h2>
-  <p class="muted">输入只读令牌（observer）。此页面不能控制小车。</p>
-  <div class="row"><input id="token" type="password" autocomplete="off" placeholder="64 位只读令牌" class="grow"><button id="use" class="primary" type="button">进入</button></div>
-  <p id="login-error" class="muted"></p>
-</section>
-<section id="board" class="hidden">
-  <div class="panel">
-    <div class="row"><span id="state" class="pill big">—</span><span id="mode" class="muted"></span><span class="grow"></span><span id="lease" class="muted"></span></div>
-    <div id="reason" class="reason big"></div>
-    <div id="flags" class="flags" data-gap></div>
+<body class="board">
+<header class="top">
+  <h1>八千代 · 状态</h1><span id="mode" class="tag">—</span><span class="grow"></span>
+  <span id="owner" class="muted small"></span><span id="link" class="dot off" title="连接状态"></span>
+</header>
+
+<main id="signin" class="hidden">
+  <section class="card stack">
+    <h2>只读状态屏</h2>
+    <p class="muted small">输入只读令牌（observer）。这个页面不能控制小车。</p>
+    <label>只读令牌<input id="token" type="password" autocomplete="off" placeholder="64 位十六进制"></label>
+    <button id="token-go" class="primary" type="button">进入</button>
+    <p id="msg" class="muted small" aria-live="polite"></p>
+  </section>
+</main>
+
+<main id="board" class="hidden">
+  <div class="layout">
+    <div>
+      <section class="card" aria-live="polite">
+        <span id="state" class="state wait">—</span>
+        <p id="reason" class="reason"></p>
+        <div id="chips" class="chips"></div>
+        <div class="metrics">
+          <div class="metric"><b id="m-speed">—</b><span>当前速度 m/s</span></div>
+          <div class="metric"><b id="m-turn">—</b><span>转向 rad/s</span></div>
+          <div class="metric"><b id="m-limit">—</b><span>速度上限 m/s</span></div>
+        </div>
+      </section>
+      <section id="goal" class="card callout hidden"><p>语音助手提议去 <b id="goal-at"></b>，等待车上屏或手机采纳。</p></section>
+      <section class="card"><p class="muted small" id="target">未选目标</p></section>
+    </div>
+    <section class="card"><canvas id="map" class="map" aria-label="地图"></canvas></section>
   </div>
-  <div class="panel"><canvas id="map" width="900" height="700" aria-label="地图"></canvas></div>
-  <div class="panel row"><span class="grow" id="speed"></span><span id="goal" class="muted"></span></div>
-</section>
+</main>
 </body>
 </html>

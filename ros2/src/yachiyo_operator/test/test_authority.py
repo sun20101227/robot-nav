@@ -19,6 +19,7 @@ class FakeRobot:
         self.locked = True
         self.calls = []
         self.blocked = {}              # (x, y) -> reason, stands in for the map clearance check
+        self.speed = None
 
     def stop(self, reason):
         self.calls.append(("stop", reason)); self.locked = True; self.mcu = "LOCKED"; self.nav = "IDLE"
@@ -60,6 +61,9 @@ class FakeRobot:
         self.calls.append(("cancel",))
         if self.nav == "NAVIGATING":
             self.nav = "CANCELED"
+
+    def set_speed_limit(self, v):
+        self.speed = v
 
     def check_goal(self, x, y):
         return self.blocked.get((x, y))
@@ -212,6 +216,33 @@ class AuthorityTests(unittest.TestCase):
         with self.assertRaises(AuthorityError) as e:
             s.do("manualDrive", 0.05, 0.1, 0.05)  # lateral: skid-steer cannot
         self.assertEqual(e.exception.status, 422)
+
+    def test_speed_is_adjustable_within_the_ceiling(self):
+        a, r, _ = make()
+        self.assertEqual(r.speed, 0.10, "every boot starts at the default speed")
+        self.assertEqual(a.state(a.identify(O))["speed"]["ceilingMps"], 3.5)
+        s = Session(a, a.identify(C))
+        s.do("clearFaults"); s.do("startManual"); r.press_button(); a.tick()
+        s.do("setSpeed", 0.3)
+        self.assertEqual(r.speed, 0.3)
+        s.do("manualDrive", 5.0, -9.0)
+        self.assertEqual(r.calls[-1][1], 0.3)
+        self.assertAlmostEqual(r.calls[-1][2], -0.3 / 0.35)       # turn rate follows the speed
+        for bad in ((0.01,), (3.6,), (float("nan"),), ("fast",), (1.0, "yes")):
+            with self.subTest(bad=bad), self.assertRaises(AuthorityError) as e:
+                s.do("setSpeed", *bad)
+            self.assertEqual(e.exception.status, 422)
+        with self.assertRaises(AuthorityError) as e:
+            s.do("setSpeed", 1.0)                                  # high speed needs the page's second confirmation
+        self.assertIn("二次确认", str(e.exception))
+        self.assertEqual(r.speed, 0.3)
+        s.do("setSpeed", 3.5, "high-speed-confirmed")
+        self.assertEqual(r.speed, 3.5)
+        s.do("manualDrive", 9.0, 9.0)
+        self.assertEqual(r.calls[-1][1:], (3.5, 1.5))              # joystick turn rate capped at 1.5 rad/s
+        with self.assertRaises(AuthorityError) as e:
+            a.command(a.identify(O), {"bootId": s.boot, "leaseId": s.lease, "sequence": 99, "action": "setSpeed", "args": [0.2]})
+        self.assertIn(e.exception.status, (401, 403, 409))         # only the lease holder sets the speed
 
     def test_soft_stop_without_lease_and_observer_cannot(self):
         a, r, _ = make()

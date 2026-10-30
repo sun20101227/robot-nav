@@ -1,10 +1,11 @@
 """operator_gateway: the phone / on-board screen / voice assistant entry point on top of Nav2.
 
 Publishes   operator_lock (std_msgs/Bool, 10 Hz heartbeat; twist_mux locks when it stops, so a dead gateway stops
-            the car), cmd_vel_teleop (TwistStamped, only while a phone holds the stick)
+            the car), cmd_vel_teleop (TwistStamped, only while a phone holds the stick),
+            speed_limit (nav2_msgs/SpeedLimit, absolute m/s, 1 Hz + on change: Nav2's controller and the base obey it)
 Calls       base/clear, base/arm, base/stop, base/press_start (std_srvs/Trigger); Nav2 navigate_to_pose
 Reads       diagnostics (bridge state), TF map->base_link, plan, map or global_costmap/costmap, cmd_vel,
-            collision_monitor_state, range/*, scan
+            collision_monitor_state, scan
 Serves      the web pages and the HTTP API (yachiyo_operator.http_api) on `bind`:`port`
 
 Leases, pairing and the start rule (slide on the phone, then the physical button on the car) live in core.py.
@@ -28,8 +29,8 @@ from diagnostic_msgs.msg import DiagnosticArray
 from geometry_msgs.msg import PoseStamped, TwistStamped
 from nav_msgs.msg import OccupancyGrid, Path
 from nav2_msgs.action import NavigateToPose
-from nav2_msgs.msg import CollisionMonitorState
-from sensor_msgs.msg import LaserScan, Range
+from nav2_msgs.msg import CollisionMonitorState, SpeedLimit
+from sensor_msgs.msg import LaserScan
 from std_msgs.msg import Bool
 from std_srvs.srv import Trigger
 import tf2_ros
@@ -37,7 +38,6 @@ import tf2_ros
 from .core import Authority, Credentials
 from .http_api import Gateway, LocalHosts
 
-RANGE_NAMES = ("BLC", "BL", "BR", "BRC", "RF", "RB", "LB", "LF")
 CM_ACTION = {0: "", 1: "停车", 2: "降速", 3: "接近限速", 4: "限速"}
 NAV_STATUS = {GoalStatus.STATUS_SUCCEEDED: "SUCCEEDED", GoalStatus.STATUS_ABORTED: "ABORTED",
               GoalStatus.STATUS_CANCELED: "CANCELED"}
@@ -73,7 +73,6 @@ class OperatorGateway(Node):
         self.path = []
         self.command = (0.0, 0.0)
         self.collision = ""
-        self.ranges = {}
         self.scan_min = None
         self.grid = None
         self.grid_source = None
@@ -87,6 +86,10 @@ class OperatorGateway(Node):
 
         self.lock_pub = self.create_publisher(Bool, "operator_lock", 10)
         self.teleop_pub = self.create_publisher(TwistStamped, "cmd_vel_teleop", 10)
+        self.speed_pub = self.create_publisher(
+            SpeedLimit, "speed_limit",
+            QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL, reliability=ReliabilityPolicy.RELIABLE))
+        self.speed_limit, self.heartbeats = 0.0, 0
         self.triggers = {n: self.create_client(Trigger, f"{self.bridge}/{n}", callback_group=self.cb)
                         for n in ("clear", "arm", "stop", "press_start")}
         self.nav = ActionClient(self, NavigateToPose, "navigate_to_pose", callback_group=self.cb)
@@ -100,11 +103,11 @@ class OperatorGateway(Node):
         self.create_subscription(TwistStamped, "cmd_vel", self._on_cmd, 10)
         self.create_subscription(CollisionMonitorState, "collision_monitor_state", self._on_cm, 10)
         self.create_subscription(LaserScan, "scan", self._on_scan, qos_profile_sensor_data)
-        for n in RANGE_NAMES:
-            self.create_subscription(Range, f"range/{n}", lambda m, n=n: self._on_range(n, m), qos_profile_sensor_data)
 
         self.authority = Authority(self, Credentials.load_or_create(data_dir), lambda: int(time.monotonic() * 1000),
-                                   simulation=self.simulation)
+                                   simulation=self.simulation,
+                                   speed_default_mps=float(self.declare_parameter("speed_default_mps", 0.10).value),
+                                   speed_ceiling_mps=float(self.declare_parameter("speed_ceiling_mps", 3.5).value))
         # Own groups: a slow bridge service call inside the authority lock must not delay the lock heartbeat.
         self.create_timer(0.1, self._heartbeat, callback_group=MutuallyExclusiveCallbackGroup())
         self.create_timer(0.05, self.authority.tick, callback_group=MutuallyExclusiveCallbackGroup())
@@ -189,9 +192,6 @@ class OperatorGateway(Node):
                 state = "ARRIVED"
             else:
                 state = "RUNNING"
-            valid = [r for r in self.ranges.values() if r is not None]
-            if self.scan_min is not None:
-                valid.append(self.scan_min)
             return {
                 "state": state, "mcuState": mcu_state, "navState": self.nav_state, "operatorLock": self.locked,
                 "mcuText": (self.mcu["message"] or MCU_TEXT[mcu_state]) if fresh else MCU_TEXT["OFFLINE"],
@@ -201,8 +201,8 @@ class OperatorGateway(Node):
                         "pitchDeg": v.get("pitch_deg"), "rollDeg": v.get("roll_deg")},
                 "pose": None if self.pose is None else {"x": self.pose[0], "y": self.pose[1], "yaw": self.pose[2]},
                 "path": self.path, "command": {"linear": self.command[0], "angular": self.command[1]},
-                "collision": self.collision, "ranges": dict(self.ranges),
-                "minClearanceM": min(valid) if valid else None, "mapRevision": self.map_revision,
+                "collision": self.collision,
+                "minClearanceM": self.scan_min, "mapRevision": self.map_revision,
                 "manual": mcu_state == "RUNNING" and self.nav_state != "NAVIGATING",
             }
 
@@ -295,6 +295,20 @@ class OperatorGateway(Node):
 
     def _heartbeat(self):
         self._publish_lock()
+        self.heartbeats += 1
+        if self.heartbeats % 10 == 0:          # 1 Hz: late subscribers (a restarted controller) get the limit too
+            self._publish_speed()
+
+    def set_speed_limit(self, v):
+        self.speed_limit = float(v)
+        self._publish_speed()
+
+    def _publish_speed(self):
+        m = SpeedLimit()
+        m.header.stamp = self.get_clock().now().to_msg()
+        m.header.frame_id = "base_link"
+        m.percentage, m.speed_limit = False, self.speed_limit
+        self.speed_pub.publish(m)
 
     def _on_goal(self, fut, token):
         h = fut.result()
@@ -340,10 +354,6 @@ class OperatorGateway(Node):
     def _on_scan(self, m: LaserScan):
         hits = [r for r in m.ranges if math.isfinite(r) and m.range_min <= r <= m.range_max]
         self.scan_min = min(hits) if hits else None
-
-    def _on_range(self, name, m: Range):
-        with self.data_lock:
-            self.ranges[name] = round(m.range, 3) if math.isfinite(m.range) else None
 
     def _update_pose(self):
         try:

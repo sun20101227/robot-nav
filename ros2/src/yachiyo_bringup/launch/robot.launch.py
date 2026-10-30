@@ -1,7 +1,8 @@
-"""The real validation chassis on the Pi: ESP32 bridge + EKF + twist_mux + Nav2.
+"""The real robot on the Orange Pi: RoboMaster EP base + LD19 + EKF + twist_mux + Nav2 + operator gateway.
 
-ros2 launch yachiyo_bringup robot.launch.py [conn_type:=rndis] [nav:=true]
-Motors stay disabled in the firmware build until the bench tests pass; this launch only talks to the ESP32.
+ros2 launch yachiyo_bringup robot.launch.py [conn_type:=rndis] [nav:=true] [max_speed:=3.5] [default_speed:=0.10]
+The operator picks the speed on the page (every boot starts at default_speed); max_speed is the ceiling the gateway,
+Nav2 (speed_limit) and the base all respect.
 """
 import os
 
@@ -39,6 +40,9 @@ def generate_launch_description():
         # Host:port values phones may use to open the page. "auto" = the Pi's own name, name.local and current IPv4
         # addresses (DHCP changes are picked up); add e.g. a router DNS name as "auto,yachiyo.lan:8766".
         DeclareLaunchArgument("operator_hosts", default_value="auto"),
+        # Speed (outline |v| + |w|*R, m/s): ceiling up to the EP's 3.5 m/s, and the speed every boot starts with.
+        DeclareLaunchArgument("max_speed", default_value="3.5"),
+        DeclareLaunchArgument("default_speed", default_value="0.10"),
         Node(package="robot_state_publisher", executable="robot_state_publisher", output="screen",
              parameters=[{"robot_description": robot_description}]),
         # Replaces the ESP32 bridge: EP link, LOCKED/IDLE/ARMED/RUNNING interlock, /odom and /imu/data.
@@ -46,8 +50,8 @@ def generate_launch_description():
              parameters=[{"conn_type": LaunchConfiguration("conn_type"),
                           "sn": LaunchConfiguration("sn"),
                           "envelope_radius_m": 0.35,
-                          "max_speed_mps": 0.10,
-                          "max_yaw_radps": 0.30}]),
+                          "max_speed_mps": ParameterValue(LaunchConfiguration("max_speed"), value_type=float),
+                          "default_speed_mps": ParameterValue(LaunchConfiguration("default_speed"), value_type=float)}]),
         # LD19 on its USB-UART adapter (udev alias /dev/ld19); confirm `clockwise` on the delivered unit.
         Node(package="yachiyo_base", executable="ld19", output="screen",
              parameters=[{"port": LaunchConfiguration("lidar_port"), "frame_id": "laser", "clockwise": True}]),
@@ -60,5 +64,7 @@ def generate_launch_description():
                                  condition=IfCondition(LaunchConfiguration("nav"))),
         # Phone / on-board screen / assistant entry point; also the operator_lock heartbeat twist_mux requires.
         Node(package="yachiyo_operator", executable="operator_gateway", output="screen",
-             parameters=[{"simulation": False, "bind": "0.0.0.0", "allowed_hosts": LaunchConfiguration("operator_hosts")}]),
+             parameters=[{"simulation": False, "bind": "0.0.0.0", "allowed_hosts": LaunchConfiguration("operator_hosts"),
+                          "speed_ceiling_mps": ParameterValue(LaunchConfiguration("max_speed"), value_type=float),
+                          "speed_default_mps": ParameterValue(LaunchConfiguration("default_speed"), value_type=float)}]),
     ])

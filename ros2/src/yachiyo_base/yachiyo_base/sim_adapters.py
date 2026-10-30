@@ -10,9 +10,10 @@ import math
 
 import rclpy
 from rclpy.node import Node
-from rclpy.qos import qos_profile_sensor_data
+from rclpy.qos import QoSProfile, DurabilityPolicy, ReliabilityPolicy
 from diagnostic_msgs.msg import DiagnosticArray, DiagnosticStatus, KeyValue
 from geometry_msgs.msg import Twist, TwistStamped
+from nav2_msgs.msg import SpeedLimit
 from std_srvs.srv import Trigger
 
 
@@ -25,7 +26,10 @@ class CmdVelUnstamp(Node):
         super().__init__("cmd_vel_unstamp")
         self.timeout = float(self.declare_parameter("cmd_timeout_s", 0.3).value)
         self.radius = float(self.declare_parameter("envelope_radius_m", 0.35).value)
-        self.limit = float(self.declare_parameter("max_envelope_mps", 0.10).value)
+        # Like robomaster_base: the gateway's speed_limit (absolute m/s) within a ceiling; default after 3 s of silence.
+        self.default_limit = float(self.declare_parameter("max_envelope_mps", 0.10).value)
+        self.ceiling = float(self.declare_parameter("max_speed_mps", 3.5).value)
+        self.speed = (self.default_limit, None)
         self.emulate = bool(self.declare_parameter("emulate_mcu", False).value)
         self.pub = self.create_publisher(Twist, "cmd_vel_gz", 10)
         self.mcu_state, self.mcu_fault = "LOCKED", "上电锁定"
@@ -37,7 +41,19 @@ class CmdVelUnstamp(Node):
         self.last = None
         self.last_time = None
         self.create_subscription(TwistStamped, "cmd_vel", self._on_cmd, 10)
+        self.create_subscription(SpeedLimit, "speed_limit", self._on_speed, QoSProfile(
+            depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL, reliability=ReliabilityPolicy.RELIABLE))
         self.create_timer(0.05, self._tick)
+
+    def _on_speed(self, m):
+        if not m.percentage and math.isfinite(m.speed_limit) and m.speed_limit > 0:
+            self.speed = (min(m.speed_limit, self.ceiling), self.get_clock().now())
+
+    @property
+    def limit(self):
+        v, t = self.speed
+        fresh = t is not None and (self.get_clock().now() - t).nanoseconds < 3e9
+        return v if fresh else self.default_limit
 
     def _on_cmd(self, m):
         self.last = m.twist

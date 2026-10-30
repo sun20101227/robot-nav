@@ -126,8 +126,8 @@ def main():
     # Navigation: 1 m ahead of the current heading.
     p = nav()["pose"]
     target = [round(p["x"] + math.cos(p["yaw"]), 2), round(p["y"] + math.sin(p["yaw"]), 2)]
-    c.do("selectTarget", target)
-    c.do("start")
+    st_target, _ = c.do("selectTarget", target)
+    st_start, _ = c.do("start")
     t0 = time.monotonic()
     while time.monotonic() - t0 < 90 and nav()["navState"] in ("IDLE", "NAVIGATING", "CANCELED"):
         c.hold(0.5)
@@ -135,8 +135,19 @@ def main():
             break
     n = nav()
     err = math.dist(target, (n["pose"]["x"], n["pose"]["y"]))
-    check("Nav2 goal from the page reaches the target", n["navState"] == "SUCCEEDED" and err < 0.2,
+    check("Nav2 goal from the page reaches the target", st_target == 200 and st_start == 200 and n["navState"] == "SUCCEEDED" and err < 0.2,
           f"{n['navState']} error {err:.2f} m in {time.monotonic() - t0:.0f} s; {n['reason']}")
+
+    st, s = c.do("setSpeed", 1.0)
+    check("speed above 0.5 m/s needs the second confirmation", st == 422 and "二次确认" in s.get("error", ""), s.get("error", ""))
+    st, s = c.do("setSpeed", 0.3)
+    p0 = nav()["pose"]
+    c.hold(2.5, "manualDrive", -0.3, 0.0)   # back towards the start, away from the goal
+    p1 = nav()["pose"]
+    fast = math.dist((p0["x"], p0["y"]), (p1["x"], p1["y"]))
+    check("speed 0.30 m/s: hold-to-drive goes faster", st == 200 and fast > 0.40, f"moved {fast:.2f} m in 2.5 s")
+    c.hold(1.0)
+    c.do("setSpeed", 0.1)
 
     # Lease lapse: stop renewing -> locked within the 1.5 s lease (+ one poll).
     time.sleep(2.0)

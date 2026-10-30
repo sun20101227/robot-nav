@@ -1,5 +1,7 @@
 # 操场定位：双天线 RTK
 
+> **2026-10-30**：下文提到的 Kotlin 实现（`nav-core/.../Gnss.kt`）已随旧代码删除，需要时查 git 历史。RTK 仍是以后的事项；届时在 ROS 2 里重做（NMEA 驱动 + `robot_localization` 的 `navsat_transform`）。
+
 室内测试场用墙上的 AprilTag 定位；实际场地是露天操场，改用双天线 RTK，差分校正来自网络 CORS（操场有网络）。两种来源共用同一套定位把关（时效、乱序、跳变）和四轮里程计递推（最多 300 ms、5 cm）。
 
 ## 规则

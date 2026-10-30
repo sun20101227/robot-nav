@@ -18,6 +18,8 @@ from nav2_msgs.msg import CollisionMonitorState
 from rosgraph_msgs.msg import Clock
 from sensor_msgs.msg import Imu, LaserScan
 from std_msgs.msg import Bool
+from nav2_msgs.msg import SpeedLimit
+from rclpy.qos import QoSProfile, DurabilityPolicy, ReliabilityPolicy
 
 SPAWN = (1.5, 4.0)
 R = 0.35  # envelope radius used by the bridge and firmware
@@ -48,6 +50,11 @@ class Probe(Node):
         self.lock_value = False   # None: send nothing (as if operator_gateway had crashed)
         self.lock_sent = 0.0
         self.nav = ActionClient(self, NavigateToPose, "navigate_to_pose")
+        # The operator's speed limit (normally the gateway's, 1 Hz); None = not sent (default 0.10 m/s applies).
+        self.speed_pub = self.create_publisher(SpeedLimit, "speed_limit", QoSProfile(
+            depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL, reliability=ReliabilityPolicy.RELIABLE))
+        self.speed_value, self.speed_sent = None, 0.0
+        self.max_speed_seen = 0.0
 
     def _on_pose(self, m):
         p = m.pose.pose
@@ -55,6 +62,7 @@ class Probe(Node):
 
     def _on_cmd(self, m):
         self.cmd = m
+        self.max_speed_seen = max(self.max_speed_seen, abs(m.linear.x))
         self.max_envelope = max(self.max_envelope, abs(m.linear.x) + abs(m.angular.z) * R)
 
     def _on_nav_cmd(self, m):
@@ -63,6 +71,9 @@ class Probe(Node):
     def spin_for(self, s, every=None):
         end = time.monotonic() + s
         while time.monotonic() < end:
+            if self.speed_value is not None and time.monotonic() - self.speed_sent >= 1.0:
+                self.speed_sent = time.monotonic()
+                self.speed_pub.publish(SpeedLimit(percentage=False, speed_limit=float(self.speed_value)))
             if self.lock_value is not None and time.monotonic() - self.lock_sent >= 0.1:
                 self.lock_sent = time.monotonic()
                 self.lock.publish(Bool(data=self.lock_value))
@@ -153,12 +164,29 @@ def main():
             n.drive(0.0, max(-0.25, min(0.25, 1.5 * e)), 0.1)
     turn_to(0.0)
     n.drive(0.08, 0.0, 25.0)
-    front = world(n.pose)[0] + 0.26
+    front = world(n.pose)[0] + 0.16          # EP: half length 0.16 m
     gap = 4.5 - front
     action = n.cm_state.action_type if n.cm_state else None
-    check("collision monitor stops before the block", 0.45 <= gap <= 0.75, f"front edge {front:.2f}, gap {gap:.2f} m, action={action}")
+    check("collision monitor stops before the block", 0.30 <= gap <= 0.75, f"front edge {front:.2f}, gap {gap:.2f} m, action={action}")
     check("applied outline speed |v|+|w|R <= 0.10 m/s", n.max_envelope <= 0.1 + 1e-6,
           f"applied max {n.max_envelope:.3f}; Nav2 output max {n.nav_max_envelope:.3f} (scaled by the bridge)")
+
+    # Stopped in front of the block, the car must still be able to back away (no all-directions stop box).
+    x0 = world(n.pose)[0]
+    n.drive(-0.08, 0.0, 4.0)
+    check("after stopping it can back away", x0 - world(n.pose)[0] > 0.15, f"backed {x0 - world(n.pose)[0]:.2f} m")
+
+    # The page's speed limit at 1.0 m/s: drive straight at the block again; it must stop short of it.
+    n.speed_value = 1.0
+    n.drive(-0.5, 0.0, 3.0)                  # room for a run-up
+    n.drive(0.0, 0.0, 1.0)
+    n.max_speed_seen = 0.0
+    n.drive(1.0, 0.0, 8.0)
+    front = world(n.pose)[0] + 0.16
+    gap = 4.5 - front
+    check("at 1.0 m/s the collision monitor still stops short of the block", gap > 0.10 and n.max_speed_seen > 0.5,
+          f"top applied {n.max_speed_seen:.2f} m/s, stopped with gap {gap:.2f} m")
+    n.speed_value = 0.10
     return finish(n, results)
 
 

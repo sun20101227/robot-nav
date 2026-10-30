@@ -13,8 +13,9 @@ import time
 
 import rclpy
 from rclpy.node import Node
-from rclpy.qos import qos_profile_sensor_data
+from rclpy.qos import qos_profile_sensor_data, QoSProfile, DurabilityPolicy, ReliabilityPolicy
 from geometry_msgs.msg import TwistStamped
+from nav2_msgs.msg import SpeedLimit
 from nav_msgs.msg import Odometry
 from sensor_msgs.msg import Imu
 from diagnostic_msgs.msg import DiagnosticArray, DiagnosticStatus, KeyValue
@@ -157,8 +158,12 @@ class EpLink:
 class RmBase(Node):
     def __init__(self):
         super().__init__("base")
-        self.max_speed = float(self.declare_parameter("max_speed_mps", 0.10).value)
-        self.max_yaw = float(self.declare_parameter("max_yaw_radps", 0.30).value)
+        # Ceiling: the EP SDK's drive_speed range (3.5 m/s, 600 deg/s). The operator picks the working limit on the
+        # page (speed_limit topic, absolute m/s); without a fresh one the default applies.
+        self.max_speed = min(3.5, float(self.declare_parameter("max_speed_mps", 3.5).value))
+        self.max_yaw = min(math.radians(600.0), float(self.declare_parameter("max_yaw_radps", math.radians(600.0)).value))
+        self.default_speed = min(self.max_speed, float(self.declare_parameter("default_speed_mps", 0.10).value))
+        self._speed = (self.default_speed, -100.0)
         self.radius = float(self.declare_parameter("envelope_radius_m", 0.35).value)
         self.cmd_timeout = float(self.declare_parameter("cmd_timeout_s", 0.30).value)
         self.idle_rate = float(self.declare_parameter("idle_rate_hz", 5.0).value)
@@ -179,6 +184,8 @@ class RmBase(Node):
         self.imu_pub = self.create_publisher(Imu, "imu/data", qos_profile_sensor_data)
         self.diag_pub = self.create_publisher(DiagnosticArray, "diagnostics", 10)
         self.create_subscription(TwistStamped, "cmd_vel", self._on_cmd, 10)
+        self.create_subscription(SpeedLimit, "speed_limit", self._on_speed, QoSProfile(
+            depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL, reliability=ReliabilityPolicy.RELIABLE))
         self.create_service(Trigger, "~/clear", self._srv_clear)
         self.create_service(Trigger, "~/arm", self._srv_arm)
         self.create_service(Trigger, "~/stop", self._srv_stop)
@@ -194,6 +201,17 @@ class RmBase(Node):
             return
         with self._cmd_lock:
             self._cmd = (vx, wz, time.monotonic())
+
+    def _on_speed(self, msg):
+        v = float(msg.speed_limit)
+        if msg.percentage or not math.isfinite(v) or v <= 0.0:
+            return                                    # only absolute limits from the gateway are accepted
+        self._speed = (min(v, self.max_speed), time.monotonic())
+
+    def speed_limit(self):
+        """The operator's limit while the gateway keeps sending it (1 Hz); the default after 3 s of silence."""
+        v, t = self._speed
+        return v if time.monotonic() - t < 3.0 else self.default_speed
 
     def _srv_clear(self, req, res):
         ok, msg = self.safety.clear(self.link.alive())
@@ -228,11 +246,12 @@ class RmBase(Node):
                 vx, wz, t = self._cmd
             if time.monotonic() - t > self.cmd_timeout:
                 vx, wz = 0.0, 0.0
-            vx = _clamp(vx, -self.max_speed, self.max_speed)
+            limit = self.speed_limit()
+            vx = _clamp(vx, -limit, limit)
             wz = _clamp(wz, -self.max_yaw, self.max_yaw)
             envelope = abs(vx) + abs(wz) * self.radius
-            if envelope > self.max_speed:
-                scale = self.max_speed / envelope
+            if envelope > limit:
+                scale = limit / envelope
                 vx, wz = vx * scale, wz * scale
             self.link.drive(vx, wz)
         elif link_ok:
@@ -331,6 +350,7 @@ class RmBase(Node):
             KeyValue(key="connected", value=str(connected)),
             KeyValue(key="link_error", value=error),
             KeyValue(key="telemetry_age_s", value=f"{age:.2f}"),
+            KeyValue(key="speed_limit_mps", value=f"{self.speed_limit():.2f}"),
         ]
         arr = DiagnosticArray()
         arr.header.stamp = self.get_clock().now().to_msg()

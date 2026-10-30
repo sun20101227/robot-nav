@@ -108,7 +108,8 @@
         <frame_id>odom</frame_id>
         <child_frame_id>base_link</child_frame_id>
         <odom_publish_frequency>20</odom_publish_frequency>
-        <max_linear_acceleration>0.3</max_linear_acceleration>
+        <max_linear_acceleration>1.0</max_linear_acceleration>
+        <min_linear_acceleration>-2.0</min_linear_acceleration>  <!-- the EP brakes hard -->
       </plugin>
       <plugin filename="gz-sim-joint-state-publisher-system" name="gz::sim::systems::JointStatePublisher">
         <topic>/yachiyo/joint_states</topic>

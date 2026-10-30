@@ -1,6 +1,6 @@
 """Standard-library navigation HTTP client for the voice assistant.
 
-Speaks contract v1 (Node simulation service) and v2 (ROS 2 operator gateway, yachiyo_operator).
+Speaks contract v2 (ROS 2 operator gateway, yachiyo_operator); v1 (the removed Node simulation) is still accepted.
 Simulation only unless the caller passes allow_hardware=True; even then the assistant can only
 read state, propose a goal for human adoption and request a software lock-stop.
 Importing this module performs no credential or network I/O and needs no MCP SDK.
@@ -26,7 +26,8 @@ from urllib.parse import urlsplit
 import uuid
 
 DEFAULT_URL = "http://127.0.0.1:8766"
-DEFAULT_TOKEN_FILE = Path(__file__).resolve().parent / "web" / ".dual-data" / "assistant.token"
+# The operator gateway's assistant token (created on its first start, mode 600).
+DEFAULT_TOKEN_FILE = Path("~/.local/share/yachiyo_operator/assistant.token").expanduser()
 TIMEOUT = 2.0
 MAX_RESPONSE = 256 * 1024
 MAX_SAFE_INTEGER = 9007199254740991

@@ -15,8 +15,9 @@ import time
 
 import rclpy
 from rclpy.node import Node
-from rclpy.qos import QoSProfile, ReliabilityPolicy
+from rclpy.qos import QoSProfile, ReliabilityPolicy, DurabilityPolicy
 from geometry_msgs.msg import TwistStamped
+from nav2_msgs.msg import SpeedLimit
 from nav_msgs.msg import Odometry
 from diagnostic_msgs.msg import DiagnosticArray
 from std_srvs.srv import Trigger
@@ -49,6 +50,8 @@ class Probe(Node):
         qos = QoSProfile(depth=5, reliability=ReliabilityPolicy.RELIABLE)
         self.create_subscription(Odometry, "odom", self._odom, qos)
         self.cmd = self.create_publisher(TwistStamped, "cmd_vel", 10)
+        self.speed = self.create_publisher(SpeedLimit, "speed_limit", QoSProfile(
+            depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL, reliability=ReliabilityPolicy.RELIABLE))
         self._srv = {n: self.create_client(Trigger, f"base/{n}") for n in ("clear", "arm", "stop", "press_start")}
 
     def _diag(self, m):
@@ -74,6 +77,11 @@ class Probe(Node):
         while time.time() < end and self.state != want:
             rclpy.spin_once(self, timeout_sec=0.05)
         return self.state == want
+
+    def limit(self, v):
+        m = SpeedLimit()
+        m.percentage, m.speed_limit = False, float(v)
+        self.speed.publish(m)
 
     def spin_for(self, seconds, publish=None):
         end = time.time() + seconds
@@ -125,6 +133,20 @@ def main():
         p.spin_for(0.8)                                  # stop publishing: 0.3 s timeout + tick
         spd = report()["speed"]
         check("release -> EP receives zero", abs(spd[0]) < 1e-6 and abs(spd[2]) < 1e-6, str(spd))
+
+        # Operator speed limit (gateway's /speed_limit): followed, capped at the EP ceiling, default when silent.
+        p.limit(0.5)
+        p.spin_for(0.8, publish=(2.0, 0.0))
+        spd = report()["speed"]
+        check("speed_limit 0.5 m/s is followed", 0.45 < spd[0] <= 0.5 + 1e-6, str(spd))
+        p.limit(9.0)
+        p.spin_for(0.8, publish=(9.0, 0.0))
+        spd = report()["speed"]
+        check("speed_limit above the EP ceiling is capped at 3.5 m/s", 3.0 < spd[0] <= 3.5 + 1e-6, str(spd))
+        p.spin_for(3.5, publish=(2.0, 0.0))                 # no limit message for > 3 s
+        spd = report()["speed"]
+        check("silent gateway: back to the 0.10 m/s default", 0.05 < spd[0] <= 0.10 + 1e-6, str(spd))
+        p.spin_for(0.8)
 
         ok, msg = p.call("stop")
         check("stop -> LOCKED", ok and p.wait_state("LOCKED"), f"{ok} {msg} {p.state}")

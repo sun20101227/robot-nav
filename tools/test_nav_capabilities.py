@@ -131,7 +131,7 @@ class CapabilityValidationTests(unittest.TestCase):
             "guard.start(); network.start(); import nav_client; "
             "assert 'mcp' not in sys.modules; "
             "assert callable(nav_client.NavigationClient); "
-            "assert str(nav_client.DEFAULT_TOKEN_FILE) == " + repr(str(root / "web" / ".dual-data" / "assistant.token"))
+            "assert nav_client.DEFAULT_TOKEN_FILE.parts[-3:] == ('share', 'yachiyo_operator', 'assistant.token')"
         )
         result = subprocess.run([sys.executable, "-B", "-S", "-c", code], cwd=root,
                                 capture_output=True, timeout=10)

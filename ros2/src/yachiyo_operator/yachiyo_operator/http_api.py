@@ -18,7 +18,7 @@ from .core import Authority, AuthorityError
 
 MAX_BODY = 262_144
 STATIC_FILES = {"/": "index.html", "/index.html": "index.html", "/display.html": "display.html",
-                "/app.js": "app.js", "/display.js": "display.js", "/common.js": "common.js", "/style.css": "style.css"}
+                "/app.js": "app.js", "/display.js": "display.js", "/lib.js": "lib.js", "/style.css": "style.css"}
 CSP = ("default-src 'self'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self' data:; "
        "object-src 'none'; frame-ancestors 'none'; base-uri 'none'")
 BEARER = re.compile(r"^Bearer ([a-f0-9]{64})$")

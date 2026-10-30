@@ -204,6 +204,5 @@ sudo bash ros2/deploy/install_debian.sh --user robot --no-build --start
 - 镜像基于 Ubuntu 24.04 用户空间，不是 Debian 原生包；Debian 只承担宿主机角色。
 - `rosbridge`、RViz 等调试工具未默认启动；需要时进入容器手动运行。
 - 真实电机、超声、碰撞开关仍未接入固件；本部署只证明软件栈可在 Debian 上启动与交互，不证明实车安全。
-- 旧版 `web/` Node 仿真不是真车主线，且要求 Node.js 20+；Debian 12 仓库自带的是 Node 18，需要时自行从 NodeSource 等可信来源安装 20+。本部署脚本不安装 Node。
 - **不要在香橙派上跑 Gazebo 仿真**：软件渲染/EGL 不稳定，实测高负载后板子失联。Gazebo 仿真验收（A2）应在 PC/WSL 上做；板上只跑真车栈。
 - 若板子在跑 Gazebo 后完全失联：需要**人工断电重启**；机器人两个服务已 enable，恢复供电后会自动拉起；仿真容器用 `--rm` 启动且未 enable，不会自启。重启后先 `bash /opt/yachiyo/check_debian.sh`，再决定是否继续实验。
