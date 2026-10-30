@@ -1,5 +1,8 @@
-# robot_localization EKF: odom -> base_link. Translation from wheel odometry, rotation from the IMU gyro
-# (a skid-steer base scrubs its tyres when turning, so the wheel-derived yaw rate is only a weak hint).
+# robot_localization EKF: odom -> base_link.
+# Real robot (RoboMaster EP): the EP fuses its own gyro and reports attitude, so heading comes from /imu/data's
+# orientation alone; /odom contributes only the body velocities (its yaw rate is derived from that same attitude
+# and is not fused, so one measurement is never counted twice).
+# Simulation: Gazebo's IMU orientation and the diff-drive odometry fill the same roles.
 ekf_filter_node:
   ros__parameters:
     frequency: 30.0
@@ -12,9 +15,9 @@ ekf_filter_node:
     world_frame: odom
     odom0: odom
     #            x      y      z      roll   pitch  yaw    vx     vy     vz     vroll  vpitch vyaw   ax     ay     az
-    odom0_config: [false, false, false, false, false, false, true,  true,  false, false, false, true,  false, false, false]
+    odom0_config: [false, false, false, false, false, false, true,  true,  false, false, false, false, false, false, false]
     odom0_differential: false
     imu0: imu/data
-    imu0_config:  [false, false, false, false, false, false, false, false, false, false, false, true,  false, false, false]
+    imu0_config:  [false, false, false, false, false, true,  false, false, false, false, false, false, false, false, false]
     imu0_differential: false
     imu0_remove_gravitational_acceleration: false

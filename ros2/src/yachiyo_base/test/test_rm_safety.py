@@ -56,8 +56,18 @@ def test_link_loss_while_running_locks():
     assert "断开" in s.message
 
 
-def test_link_loss_while_idle_does_not_lock():
+def test_link_loss_locks_from_idle_and_armed_too():
+    for prep in (lambda s: s.clear(True), lambda s: (s.clear(True), s.arm(True))):
+        s = SafetyState()
+        prep(s)
+        assert s.tick(False) is True
+        assert s.state == LOCKED
+        assert s.press_start(True)[0] is False, "reconnected: no blind start from a stale ARMED"
+        assert s.arm(True)[0] is False
+        assert s.clear(True)[0] is True        # a person clears again
+
+
+def test_link_loss_while_locked_is_quiet():
     s = SafetyState()
-    s.clear(True)
     assert s.tick(False) is False
-    assert s.state == IDLE
+    assert s.state == LOCKED

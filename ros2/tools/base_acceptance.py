@@ -68,6 +68,13 @@ class Probe(Node):
         r = fut.result()
         return bool(r.success), r.message
 
+    def wait_state(self, want, seconds=1.5):
+        """Diagnostics go out at 2 Hz: wait for the state instead of sampling once."""
+        end = time.time() + seconds
+        while time.time() < end and self.state != want:
+            rclpy.spin_once(self, timeout_sec=0.05)
+        return self.state == want
+
     def spin_for(self, seconds, publish=None):
         end = time.time() + seconds
         while time.time() < end:
@@ -100,14 +107,11 @@ def main():
         check("clear without arming refuses start", p.call("press_start")[0] is False)
 
         ok, msg = p.call("clear")
-        p.spin_for(0.4)
-        check("clear -> IDLE", ok and p.state == "IDLE", f"{ok} {msg} {p.state}")
+        check("clear -> IDLE", ok and p.wait_state("IDLE"), f"{ok} {msg} {p.state}")
         ok, msg = p.call("arm")
-        p.spin_for(0.4)
-        check("arm -> ARMED", ok and p.state == "ARMED", f"{ok} {msg} {p.state}")
+        check("arm -> ARMED", ok and p.wait_state("ARMED"), f"{ok} {msg} {p.state}")
         ok, msg = p.call("press_start")
-        p.spin_for(0.4)
-        check("press_start -> RUNNING", ok and p.state == "RUNNING", f"{ok} {msg} {p.state}")
+        check("press_start -> RUNNING", ok and p.wait_state("RUNNING"), f"{ok} {msg} {p.state}")
 
         p.spin_for(1.0, publish=(0.08, 0.2))
         p.spin_for(0.2)
@@ -123,8 +127,7 @@ def main():
         check("release -> EP receives zero", abs(spd[0]) < 1e-6 and abs(spd[2]) < 1e-6, str(spd))
 
         ok, msg = p.call("stop")
-        p.spin_for(0.4)
-        check("stop -> LOCKED", ok and p.state == "LOCKED", f"{ok} {msg} {p.state}")
+        check("stop -> LOCKED", ok and p.wait_state("LOCKED"), f"{ok} {msg} {p.state}")
         before = report()["calls"]
         p.spin_for(0.6, publish=(0.08, 0.2))
         spd = report()["speed"]

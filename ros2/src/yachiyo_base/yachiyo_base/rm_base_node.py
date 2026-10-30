@@ -173,7 +173,6 @@ class RmBase(Node):
         self._cmd_lock = threading.Lock()
         self._vel_ref = None
         self._twist = (0.0, 0.0, 0.0)
-        self._wz = 0.0
         self._last_zero = -10.0
 
         self.odom_pub = self.create_publisher(Odometry, "odom", 10)
@@ -267,7 +266,6 @@ class RmBase(Node):
                            math.radians(_wrap_deg(yaw_deg - lyaw_deg)) / dt)
             self._vel_ref = (x, y, yaw, yaw_deg, now)
         vx, vy, wz = self._twist
-        self._wz = wz
 
         m = Odometry()
         m.header.stamp = self.get_clock().now().to_msg()
@@ -283,7 +281,9 @@ class RmBase(Node):
         for i in range(6):
             m.pose.covariance[i * 7] = 1e3
         m.twist.covariance[0] = 0.01
-        m.twist.covariance[7] = 0.02          # mecanum: lateral motion is real but noisy
+        m.twist.covariance[7] = 0.02          # EP mecanum wheels: lateral slip is real but noisy (we never command it)
+        # The yaw rate here is differentiated from the EP's attitude, the same source as /imu/data's orientation;
+        # the EKF takes heading from the IMU only (ekf.yaml), so this value is informational.
         m.twist.covariance[35] = 0.01
         self.odom_pub.publish(m)
 
@@ -302,13 +302,13 @@ class RmBase(Node):
         m.orientation.y = cr * sp * cy + sr * cp * sy
         m.orientation.z = cr * cp * sy - sr * sp * cy
         m.orientation.w = cr * cp * cy + sr * sp * sy
-        m.angular_velocity.z = self._wz
+        # Orientation only: the EP fuses its gyro on board and reports attitude (degrees). Re-deriving a rate from
+        # that attitude and fusing it as well would count the same measurement twice; the raw gyro's unit is not
+        # documented by the SDK, so it is not published until it is checked on the real EP.
         for i in range(3):
             m.orientation_covariance[i * 3 + i] = 0.01
-        for i in range(3):
-            m.angular_velocity_covariance[i * 3 + i] = 1e6
-        m.angular_velocity_covariance[8] = 0.01
-        m.linear_acceleration_covariance[0] = -1.0    # not used by the EKF
+        m.angular_velocity_covariance[0] = -1.0       # not provided
+        m.linear_acceleration_covariance[0] = -1.0    # not provided
         self.imu_pub.publish(m)
 
     def _publish_diag(self):
@@ -322,7 +322,9 @@ class RmBase(Node):
         st.message = f"{TEXT[self.safety.state]}：{self.safety.message}"
         st.values = [
             KeyValue(key="state", value=self.safety.state),
-            KeyValue(key="estop_released", value="True"),
+            # No e-stop input is wired to the EP or the board yet: say so instead of claiming "released".
+            KeyValue(key="estop_released", value="unknown"),
+            KeyValue(key="estop_present", value="False"),
             KeyValue(key="imu_valid", value=str(self.link.alive(1.0))),
             KeyValue(key="faults", value=hex(self.safety.faults)),
             KeyValue(key="faults_text", value=self.safety.message if self.safety.faults else ""),

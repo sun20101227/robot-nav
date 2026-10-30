@@ -1,10 +1,7 @@
 """Simulation-only adapters so the simulated robot exposes the same interfaces as the real one.
 
-sonar_ranges: Gazebo narrow gpu_lidar "sonar/<name>" (LaserScan) -> "range/<name>" (sensor_msgs/Range, ULTRASOUND).
-              Nearest finite return; no return -> max_range ("nothing within range"). +inf is avoided on purpose:
-              Nav2's collision monitor treats an out-of-range reading as invalid data and stops the robot.
 cmd_vel_unstamp: "cmd_vel" (TwistStamped, after collision_monitor) -> "cmd_vel_gz" (Twist) for ros_gz_bridge.
-                 With emulate_mcu:=true it also plays the ESP32 for the operator gateway: the same services and
+                 With emulate_mcu:=true it also plays the base controller for the operator gateway: the same services and
                  diagnostics as base (LOCKED -> clear -> IDLE -> arm -> ARMED -> start button -> RUNNING;
                  stop -> LOCKED), plus base/press_start standing in for the physical button. Motion is only
                  passed through while RUNNING.
@@ -16,30 +13,7 @@ from rclpy.node import Node
 from rclpy.qos import qos_profile_sensor_data
 from diagnostic_msgs.msg import DiagnosticArray, DiagnosticStatus, KeyValue
 from geometry_msgs.msg import Twist, TwistStamped
-from sensor_msgs.msg import LaserScan, Range
 from std_srvs.srv import Trigger
-
-
-class SonarRanges(Node):
-    def __init__(self):
-        super().__init__("sonar_ranges")
-        names = list(self.declare_parameter("names", ["BLC", "BL", "BR", "BRC", "RF", "RB", "LB", "LF"]).value)
-        self.fov = float(self.declare_parameter("field_of_view", 0.26).value)
-        self.pubs = {}
-        for n in names:
-            self.pubs[n] = self.create_publisher(Range, f"range/{n}", qos_profile_sensor_data)
-            self.create_subscription(LaserScan, f"sonar/{n}", lambda msg, n=n: self._on_scan(n, msg), qos_profile_sensor_data)
-
-    def _on_scan(self, name, scan: LaserScan):
-        hits = [r for r in scan.ranges if math.isfinite(r) and scan.range_min <= r <= scan.range_max]
-        out = Range()
-        out.header.stamp = scan.header.stamp
-        out.header.frame_id = f"range_{name}"
-        out.radiation_type = Range.ULTRASOUND
-        out.field_of_view = self.fov
-        out.min_range, out.max_range = 0.02, 4.0
-        out.range = min(min(hits), out.max_range) if hits else out.max_range
-        self.pubs[name].publish(out)
 
 
 class CmdVelUnstamp(Node):
@@ -134,10 +108,6 @@ def _spin(node_cls):
     finally:
         node.destroy_node()
         rclpy.try_shutdown()
-
-
-def sonar_main():
-    _spin(SonarRanges)
 
 
 def unstamp_main():

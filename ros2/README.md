@@ -8,7 +8,7 @@
 
 | 包 | 内容 |
 |---|---|
-| `yachiyo_base` | `ld19`：LD19 激光雷达驱动（/scan；一圈不完整、转速异常、断流时整圈丢弃）。`robomaster_base`：EP 底盘节点（RoboMaster SDK 连接、LOCKED/IDLE/ARMED/RUNNING 状态机、`clear/arm/stop/press_start` 服务、/cmd_vel → `drive_speed`、/odom、/imu/data、/diagnostics）。仿真适配：`sonar_ranges`、`cmd_vel_unstamp`（模拟 0.3 s 超时与外廓限速）。 |
+| `yachiyo_base` | `ld19`：LD19 激光雷达驱动（/scan；一圈不完整、转速异常、断流时整圈丢弃）。`robomaster_base`：EP 底盘节点（RoboMaster SDK 连接、LOCKED/IDLE/ARMED/RUNNING 状态机、`clear/arm/stop/press_start` 服务、/cmd_vel → `drive_speed`、/odom、/imu/data、/diagnostics）。仿真适配：`cmd_vel_unstamp`（模拟 0.3 s 超时与外廓限速）。断线（任何状态）即锁定，重连后须重新清锁。 |
 | `yachiyo_description` | 四轮 URDF（EP 尺寸为占位值），含 IMU、前置 LD19 激光雷达；Gazebo 仿真用。 |
 | `yachiyo_operator` | `operator_gateway`：手机 / 车上屏 / 语音助手的入口。控制租约（车上屏 1.5 s、手机 0.5 s，过期即锁停）、手机配对（6 位码 + 车上屏允许，令牌只交付一次、只存哈希）、软件锁停（不限流）、助手只能提案和锁停。启动规则：清锁 → 滑动启动 → **车上屏“车上启动”** → Nav2 导航。网页：`/`（遥控台）、`/display.html`（只读大屏）。规则在纯 Python 的 `core.py`，HTTP 规则在 `http_api.py`。 |
 | `yachiyo_bringup` | `sim.launch.py`（Gazebo + 全套）、`robot.launch.py`（真车）、`nav.launch.py`（Nav2）；Nav2 / EKF / twist_mux / 碰撞监控参数；室内测试场景。 |
@@ -55,7 +55,7 @@ python3 tools/operator_acceptance.py
 
 仿真里的启动替代：`cmd_vel_unstamp` 以 `emulate_mcu:=true` 扮演底盘，服务/诊断前缀都是 `base`，`/api/sim {"name":"pressStart"}` 代替车上屏启动。
 
-验收脚本检查：传感器话题（含 /scan）、遥控开动、松手停车、锁停优先、无锁停心跳即停车、Nav2 到达目标、碰撞监控在方块前停车、实际外廓速度 ≤ 0.10 m/s。2026-10-18：8/8 通过；`operator_acceptance.py` 2026-10-26：20/20 通过。
+验收脚本检查：传感器话题（含 /scan）、遥控开动、松手停车、锁停优先、无锁停心跳即停车、Nav2 到达目标、碰撞监控在方块前停车、实际外廓速度 ≤ 0.10 m/s。2026-10-30（EP 尺寸、无超声、EKF 航向取 IMU 姿态）：8/8 通过，Nav2 到点误差 0.10 m，碰撞监控在方块前 0.56 m 停车；`operator_acceptance.py` 2026-10-26：20/20 通过。
 
 无 EP 硬件时验新节点：容器内
 

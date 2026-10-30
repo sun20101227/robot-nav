@@ -13,7 +13,6 @@ setup(
     license="Proprietary",
     tests_require=["pytest"],
     entry_points={"console_scripts": ["robomaster_base = yachiyo_base.rm_base_node:main",
-                                     "sonar_ranges = yachiyo_base.sim_adapters:sonar_main",
                                      "cmd_vel_unstamp = yachiyo_base.sim_adapters:unstamp_main",
                                      "ld19 = yachiyo_base.ld19_node:main"]},
 )

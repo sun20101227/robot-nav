@@ -54,7 +54,10 @@ class SafetyState:
         self.faults = faults
 
     def tick(self, link_ok):
-        if self.state == RUNNING and not link_ok:
-            self.lock("底盘连接断开，已锁停")
+        # Any state, not only RUNNING: after the EP reconnects (new session, like the ESP32's) a person must clear,
+        # arm and press start again; an ARMED state must never survive a link loss and be started blind.
+        if self.state != LOCKED and not link_ok:
+            was = TEXT[self.state]
+            self.lock(f"底盘连接断开（原状态：{was}），已锁停；重连后需重新清锁")
             return True
         return False

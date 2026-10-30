@@ -114,7 +114,9 @@ export function flagsHtml(nav) {
   const mcu = nav?.mcu;
   if (!mcu) return '';
   const item = (ok, good, bad) => `<span class="${ok ? 'good' : 'bad'}">${ok ? good : bad}</span>`;
-  const parts = [item(mcu.fresh, '下位机在线', '下位机离线'), item(mcu.estopReleased, '急停已释放', '急停按下或未知'), item(mcu.imuValid, '姿态正常', '姿态传感器无效')];
+  const estop = mcu.estopPresent === false ? '<span class="bad">未接急停（只能软件锁停或关 EP 电源）</span>'
+    : item(mcu.estopReleased, '急停已释放', '急停按下或未知');
+  const parts = [item(mcu.fresh, '下位机在线', '下位机离线'), estop, item(mcu.imuValid, '姿态正常', '姿态传感器无效')];
   if (nav.collision) parts.push(`<span class="bad">碰撞监控：${escapeHtml(nav.collision)}</span>`);
   if (nav.minClearanceM != null) parts.push(`<span>最近障碍 ${nav.minClearanceM.toFixed(2)} m</span>`);
   return parts.join('');

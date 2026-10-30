@@ -1,8 +1,8 @@
-"""Gazebo simulation of the validation chassis with the full Nav2 stack.
+"""Gazebo simulation of the RoboMaster EP chassis (approximated as a diff drive) with the full Nav2 stack.
 
 ros2 launch yachiyo_bringup sim.launch.py [gui:=false] [nav:=true] [world:=<sdf>] [x:=1.5 y:=4.0 yaw:=0.0]
-The simulated robot exposes the real robot's interfaces (odom, imu/data, range/*, cmd_vel), so everything above
-the ESP32 bridge is the same code in simulation and on the robot.
+The simulated robot exposes the real robot's interfaces (odom, imu/data, scan, cmd_vel), so everything above
+the base controller is the same code in simulation and on the robot.
 """
 import os
 
@@ -60,7 +60,6 @@ def generate_launch_description():
                         "-y", LaunchConfiguration("y"), "-z", "0.08", "-Y", LaunchConfiguration("yaw")]),
         Node(package="ros_gz_bridge", executable="parameter_bridge", output="screen",
              parameters=[{"config_file": os.path.join(bringup, "config", "gz_bridge.yaml")}, sim_time]),
-        Node(package="yachiyo_base", executable="sonar_ranges", output="screen", parameters=[sim_time]),
         Node(package="yachiyo_base", executable="cmd_vel_unstamp", output="screen",
              parameters=[sim_time, {"emulate_mcu": ParameterValue(LaunchConfiguration("operator"), value_type=bool)}]),
         Node(package="yachiyo_operator", executable="operator_gateway", output="screen",

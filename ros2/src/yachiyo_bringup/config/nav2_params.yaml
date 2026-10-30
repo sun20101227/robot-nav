@@ -1,10 +1,11 @@
-# Nav2 (Jazzy) for the 移动版八千代 validation chassis: four-wheel skid-steer, IMU, ultrasonics, no lidar yet.
+# Nav2 (Jazzy) for 移动版八千代 on a RoboMaster EP chassis (mecanum wheels, driven like a diff drive: no lateral motion).
 # Based on nav2_bringup/params/nav2_params.yaml (Jazzy 1.3.x). Velocities respect the outline-speed rule
-# |v| + |w|*R <= 0.10 m/s (R ~ 0.35 m); the ESP32 enforces it again regardless.
-# Sensors: front LD19 lidar (/scan) + 8 ultrasonics (4 rear, 2 per side).
+# |v| + |w|*R <= 0.10 m/s (R = 0.35 m, kept conservative until the car is measured with everything mounted);
+# robomaster_base enforces it again regardless.
+# Sensors: LD19 lidar (/scan) only. The ultrasonics were dropped with the ESP32; the EP's ToF sensors are not wired in.
 # Velocity chain: controller -> cmd_vel_nav -> velocity_smoother -> cmd_vel_nav_smoothed -> twist_mux (+ teleop, lock)
 #                 -> cmd_vel_muxed -> collision_monitor -> cmd_vel -> robomaster_base (real) / Gazebo (sim).
-# Without SLAM running, map -> odom is a static identity and both costmaps are rolling windows (lidar + ultrasonics);
+# Without SLAM running, map -> odom is a static identity and both costmaps are rolling windows (lidar);
 # with slam_toolbox (sim.launch.py slam:=true) the map frame comes from SLAM.
 
 bt_navigator:
