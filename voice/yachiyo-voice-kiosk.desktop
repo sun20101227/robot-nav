@@ -1,8 +1,0 @@
-[Desktop Entry]
-Type=Application
-Name=八千代语音助手
-Comment=Full-screen voice assistant page; http://127.0.0.1 counts as a secure origin, so the microphone works.
-# --use-fake-ui-for-media-stream answers the microphone prompt automatically: acceptable only on this dedicated
-# kiosk, which opens nothing but the local assistant page.
-Exec=chromium --kiosk --app=http://127.0.0.1:12393 --autoplay-policy=no-user-gesture-required --use-fake-ui-for-media-stream --noerrdialogs --disable-session-crashed-bubble
-X-GNOME-Autostart-enabled=true
