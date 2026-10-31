@@ -35,7 +35,10 @@ exec docker run --rm \
   -e RM_SN \
   -e LIDAR_PORT \
   -e NAV \
-  -e OPERATOR_HOSTS   -e MAX_SPEED_MPS   -e DEFAULT_SPEED_MPS \
+  -e OPERATOR_HOSTS \
+  -e MAX_SPEED_MPS \
+  -e DEFAULT_SPEED_MPS \
+  -e TOF_LAYOUT \
   -e ROS_AUTOMATIC_DISCOVERY_RANGE \
   -e ROS_DOMAIN_ID \
   "$YACHIYO_IMAGE"

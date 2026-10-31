@@ -17,11 +17,14 @@ from rclpy.qos import qos_profile_sensor_data, QoSProfile, DurabilityPolicy, Rel
 from geometry_msgs.msg import TwistStamped
 from nav2_msgs.msg import SpeedLimit
 from nav_msgs.msg import Odometry
-from sensor_msgs.msg import Imu
+from sensor_msgs.msg import Imu, Range
 from diagnostic_msgs.msg import DiagnosticArray, DiagnosticStatus, KeyValue
+from geometry_msgs.msg import TransformStamped
 from std_srvs.srv import Trigger
+from tf2_ros import StaticTransformBroadcaster
 
 from .rm_safety import SafetyState, TEXT, RUNNING
+from .tof import Veto, parse_layout, to_metres, MAX_M
 
 
 def _clamp(v, lo, hi):
@@ -52,6 +55,7 @@ class EpLink:
         self._pos = (0.0, 0.0, 0.0)
         self._atti = (0.0, 0.0, 0.0)
         self._imu = (0.0,) * 6
+        self._tof = ((None,) * 4, -100.0)
         self._stop = False
         self._logged_error = False
         self._thread = threading.Thread(target=self._run, name="ep-link", daemon=True)
@@ -68,6 +72,10 @@ class EpLink:
             self._atti = (float(yaw), float(pitch), float(roll))
             self._last_data = time.monotonic()
 
+    def _on_tof(self, distance, *args):
+        with self._lock:
+            self._tof = (tuple(to_metres(d) for d in list(distance)[:4]), time.monotonic())
+
     def _on_imu(self, ax, ay, az, gx, gy, gz):
         with self._lock:
             self._imu = (ax, ay, az, gx, gy, gz)
@@ -83,6 +91,11 @@ class EpLink:
                 r.chassis.sub_position(cs=0, freq=20, callback=self._on_pos)
                 r.chassis.sub_attitude(freq=20, callback=self._on_atti)
                 r.chassis.sub_imu(freq=20, callback=self._on_imu)
+                try:
+                    # Fitted ToF sensors only matter if tof_layout lists them; an EP without any just never reports.
+                    r.sensor.sub_distance(freq=20, callback=self._on_tof)
+                except Exception as e:
+                    self._log.warn(f"ToF 订阅失败：{e}", throttle_duration_sec=30.0)
                 with self._lock:
                     self._robot, self._chassis = r, r.chassis
                     self._connected, self._error, self._last_data = True, "", time.monotonic()
@@ -120,6 +133,10 @@ class EpLink:
     def status(self):
         with self._lock:
             return self._connected, self._error, time.monotonic() - self._last_data
+
+    def tof(self):
+        with self._lock:
+            return self._tof
 
     def snapshot(self):
         with self._lock:
@@ -170,6 +187,11 @@ class RmBase(Node):
         rate = float(self.declare_parameter("rate_hz", 20.0).value)
         conn = str(self.declare_parameter("conn_type", "rndis").value)
         sn = str(self.declare_parameter("sn", "").value)
+        # Fitted EP ToF sensors per SDK port, "name:x:y:yaw_deg,..." ("-" skips a port), e.g. "-,rear:-0.16:0:180".
+        # A typo stops the node instead of silently dropping protection.
+        self.tof_slots = parse_layout(str(self.declare_parameter("tof_layout", "").value))
+        self.tof_veto = Veto()
+        self.tof_reason = ""
 
         self.conn_type = conn
         self.safety = SafetyState()
@@ -183,6 +205,11 @@ class RmBase(Node):
         self.odom_pub = self.create_publisher(Odometry, "odom", 10)
         self.imu_pub = self.create_publisher(Imu, "imu/data", qos_profile_sensor_data)
         self.diag_pub = self.create_publisher(DiagnosticArray, "diagnostics", 10)
+        self.tof_pubs = {s.name: self.create_publisher(Range, f"range/tof_{s.name}", qos_profile_sensor_data)
+                         for s in self.tof_slots}
+        if self.tof_slots:
+            self._tf_static = StaticTransformBroadcaster(self)
+            self._tf_static.sendTransform([self._tof_frame(s) for s in self.tof_slots])
         self.create_subscription(TwistStamped, "cmd_vel", self._on_cmd, 10)
         self.create_subscription(SpeedLimit, "speed_limit", self._on_speed, QoSProfile(
             depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL, reliability=ReliabilityPolicy.RELIABLE))
@@ -253,6 +280,7 @@ class RmBase(Node):
             if envelope > limit:
                 scale = limit / envelope
                 vx, wz = vx * scale, wz * scale
+            vx, self.tof_reason = self.tof_veto.limit(vx, self.tof_slots, self._tof_readings(), time.monotonic())
             self.link.drive(vx, wz)
         elif link_ok:
             # Idle/locked: keep the EP's own drive timeout refreshed without creating a timer on every tick.
@@ -263,6 +291,7 @@ class RmBase(Node):
 
         self._publish_odom()
         self._publish_imu()
+        self._publish_tof()
 
     # ---------- outputs ----------
     def _publish_odom(self):
@@ -330,6 +359,36 @@ class RmBase(Node):
         m.linear_acceleration_covariance[0] = -1.0    # not provided
         self.imu_pub.publish(m)
 
+    def _tof_readings(self):
+        values, t = self.link.tof()
+        return [(values[s.port], t) for s in self.tof_slots]
+
+    def _tof_frame(self, s):
+        m = TransformStamped()
+        m.header.stamp = self.get_clock().now().to_msg()
+        m.header.frame_id, m.child_frame_id = "base_link", f"tof_{s.name}"
+        m.transform.translation.x, m.transform.translation.y = s.x, s.y
+        m.transform.rotation.z, m.transform.rotation.w = math.sin(s.yaw / 2), math.cos(s.yaw / 2)
+        return m
+
+    def _publish_tof(self):
+        if not self.tof_slots:
+            return
+        values, t = self.link.tof()
+        if time.monotonic() - t > 0.5:
+            return
+        stamp = self.get_clock().now().to_msg()
+        for s in self.tof_slots:
+            r = Range()
+            r.header.stamp = stamp
+            r.header.frame_id = f"tof_{s.name}"
+            r.radiation_type = Range.INFRARED
+            r.field_of_view = math.radians(20.0)
+            r.min_range, r.max_range = 0.05, MAX_M
+            d = values[s.port]
+            r.range = d if d is not None else float("nan")
+            self.tof_pubs[s.name].publish(r)
+
     def _publish_diag(self):
         connected, error, age = self.link.status()
         st = DiagnosticStatus()
@@ -351,11 +410,21 @@ class RmBase(Node):
             KeyValue(key="link_error", value=error),
             KeyValue(key="telemetry_age_s", value=f"{age:.2f}"),
             KeyValue(key="speed_limit_mps", value=f"{self.speed_limit():.2f}"),
+            KeyValue(key="tof", value=self._tof_text()),
+            KeyValue(key="tof_limit", value=self.tof_reason if self.safety.state == RUNNING else ""),
         ]
         arr = DiagnosticArray()
         arr.header.stamp = self.get_clock().now().to_msg()
         arr.status = [st]
         self.diag_pub.publish(arr)
+
+    def _tof_text(self):
+        if not self.tof_slots:
+            return ""
+        values, t = self.link.tof()
+        fresh = time.monotonic() - t < 0.5
+        return "，".join(f"{s.name} {values[s.port]:.2f} m" if fresh and values[s.port] is not None else f"{s.name} 无数据"
+                         for s in self.tof_slots)
 
     def shutdown(self):
         try:

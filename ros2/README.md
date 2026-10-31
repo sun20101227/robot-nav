@@ -69,7 +69,7 @@ PYTHONPATH=/repo/ros2/tools/fake_robomaster \
 ## 注意
 
 - 不运行 SLAM 时：map 与 odom 重合（静态变换），两个代价地图都是滚动窗口，由激光雷达填充。
-- **没有 ESP32 的 8 路超声**：`nav2_params.yaml` 的 `range_layer` 与碰撞监控的 8 个 range 源已删除，碰撞监控只用 `/scan`。EP 的 4 路 ToF（`sensor.sub_distance`）留作后续，映射后再加回。
+- **没有 ESP32 的 8 路超声**：`nav2_params.yaml` 的 `range_layer` 与碰撞监控的 8 个 range 源已删除，碰撞监控只用 `/scan`。EP 的 ToF（`sensor.sub_distance`）由 `robomaster_base` 直接用（`tof_layout` / `TOF_LAYOUT` 配置装在哪个端口、朝哪）：朝该方向的速度按停车距离限速，读数发布为 `range/tof_<name>`。`base_acceptance.py` 2026-10-31：24/24。
 - 足迹先按 EP 车体 0.32 × 0.24 m 占位；车体、屏幕/雷达外伸实测后更新 `nav2_params.yaml` 与 `gateway_node.py` 的 `lengthM/widthM`。
 - 横移暂未启用：Nav2 反非全向配置、smoother y=0、网关拒绝横移，驱动 `y` 恒 0。
 - 真车必须运行操作网关：它是 twist_mux 锁停话题的心跳来源，网关不在时底盘不会动。

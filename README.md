@@ -8,7 +8,7 @@ DJI RoboMaster EP 底盘 + 香橙派 5 Plus（Debian 12，ROS 2 Jazzy 在 Docker
 
 | 路径 | 内容 |
 | --- | --- |
-| `ros2/src/yachiyo_base` | `robomaster_base`（EP 底盘：SDK 连接、锁定/清锁/布防/启动状态机、速度上限、/odom、/imu/data）、`ld19` 雷达驱动、仿真适配 |
+| `ros2/src/yachiyo_base` | `robomaster_base`（EP 底盘：SDK 连接、锁定/清锁/布防/启动状态机、速度上限、ToF 限速、/odom、/imu/data）、`ld19` 雷达驱动、仿真适配 |
 | `ros2/src/yachiyo_operator` | 操作网关：控制租约、手机配对、锁停心跳、速度上限、HTTP 接口与网页（`/` 遥控台，`/display.html` 只读大屏） |
 | `ros2/src/yachiyo_bringup` | 启动文件（`robot.launch.py` 真车，`sim.launch.py` Gazebo 仿真）、Nav2 / EKF / twist_mux 参数 |
 | `ros2/src/yachiyo_description` | URDF（EP 尺寸，部分为估计值） |

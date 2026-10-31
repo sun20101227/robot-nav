@@ -13,6 +13,7 @@ set -u
 export ROS_AUTOMATIC_DISCOVERY_RANGE="${ROS_AUTOMATIC_DISCOVERY_RANGE:-LOCALHOST}"
 export ROS_DOMAIN_ID="${ROS_DOMAIN_ID:-42}"
 ARGS=(conn_type:="${RM_CONN:-rndis}" lidar_port:="${LIDAR_PORT:-/dev/ld19}" nav:="${NAV:-true}"
-      operator_hosts:="${OPERATOR_HOSTS:-auto}" max_speed:="${MAX_SPEED_MPS:-3.5}" default_speed:="${DEFAULT_SPEED_MPS:-0.10}")
+      operator_hosts:="${OPERATOR_HOSTS:-auto}" max_speed:="${MAX_SPEED_MPS:-3.5}" default_speed:="${DEFAULT_SPEED_MPS:-0.10}"
+      tof_layout:="${TOF_LAYOUT:-}")
 [ -n "${RM_SN:-}" ] && ARGS+=(sn:="${RM_SN}")
 exec ros2 launch yachiyo_bringup robot.launch.py "${ARGS[@]}"

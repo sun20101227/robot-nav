@@ -19,11 +19,20 @@ from rclpy.qos import QoSProfile, ReliabilityPolicy, DurabilityPolicy
 from geometry_msgs.msg import TwistStamped
 from nav2_msgs.msg import SpeedLimit
 from nav_msgs.msg import Odometry
+from sensor_msgs.msg import Range
+from rclpy.qos import qos_profile_sensor_data
 from diagnostic_msgs.msg import DiagnosticArray
 from std_srvs.srv import Trigger
 
 DOMAIN = os.environ.get("BASE_TEST_DOMAIN", "99")
 REPORT = os.environ.get("FAKE_RM_REPORT", "/tmp/fake-rm.json")
+CONTROL = os.environ.get("FAKE_RM_CONTROL", "/tmp/fake-rm-control.json")
+
+
+def world(**control):
+    """What the fake EP sees: ToF readings (mm per port) and whether the link is up."""
+    with open(CONTROL, "w", encoding="utf-8") as f:
+        json.dump(control, f)
 fails = []
 
 
@@ -46,6 +55,9 @@ class Probe(Node):
         super().__init__("base_probe")
         self.state = None
         self.odom = None
+        self.tof_limit = ""
+        self.tof_rear = None
+        self.create_subscription(Range, "range/tof_rear", lambda m: setattr(self, "tof_rear", m.range), qos_profile_sensor_data)
         self.create_subscription(DiagnosticArray, "diagnostics", self._diag, 10)
         qos = QoSProfile(depth=5, reliability=ReliabilityPolicy.RELIABLE)
         self.create_subscription(Odometry, "odom", self._odom, qos)
@@ -57,7 +69,9 @@ class Probe(Node):
     def _diag(self, m):
         for s in m.status:
             if s.name == "base":
-                self.state = {kv.key: kv.value for kv in s.values}.get("state")
+                values = {kv.key: kv.value for kv in s.values}
+                self.state = values.get("state")
+                self.tof_limit = values.get("tof_limit", "")
 
     def _odom(self, m):
         self.odom = m
@@ -103,8 +117,9 @@ def main():
     env["PYTHONPATH"] = fake + os.pathsep + env.get("PYTHONPATH", "")
     env["ROS_DOMAIN_ID"] = str(DOMAIN)
 
+    world(tof=[0, 3000, 0, 0])                          # one ToF on port 2 looking backwards, 3 m free
     node = subprocess.Popen(["ros2", "run", "yachiyo_base", "robomaster_base", "--ros-args",
-                             "-p", "conn_type:=rndis", "-p", "rate_hz:=20.0"],
+                             "-p", "conn_type:=rndis", "-p", "rate_hz:=20.0", "-p", "tof_layout:=-,rear:-0.16:0:180"],
                             env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     rclpy.init()
     p = Probe()
@@ -148,6 +163,30 @@ def main():
         check("silent gateway: back to the 0.10 m/s default", 0.05 < spd[0] <= 0.10 + 1e-6, str(spd))
         p.spin_for(0.8)
 
+        # Rear ToF: reversing is capped so the car can stop in front of what the sensor sees.
+        p.limit(0.5)
+        p.spin_for(0.8, publish=(-0.3, 0.0))
+        spd = report()["speed"]
+        check("ToF published on range/tof_rear", p.tof_rear is not None and abs(p.tof_rear - 3.0) < 1e-6, str(p.tof_rear))
+        check("ToF 3 m free: reversing at 0.3 m/s allowed", abs(spd[0] + 0.3) < 1e-6, str(spd))
+        world(tof=[0, 280, 0, 0])
+        p.limit(0.5)
+        p.spin_for(1.0, publish=(-0.3, 0.0))
+        spd = report()["speed"]
+        check("ToF 0.28 m: reversing capped so it can stop", -0.15 < spd[0] <= 0.0 and "rear" in p.tof_limit,
+              f"{spd} {p.tof_limit}")
+        p.spin_for(0.6, publish=(0.3, 0.0))
+        spd = report()["speed"]
+        check("ToF 0.28 m behind: driving forward is not limited", abs(spd[0] - 0.3) < 1e-6, str(spd))
+        world(tof=[0, 0, 0, 0])
+        p.limit(0.5)
+        p.spin_for(1.0, publish=(-0.3, 0.0))
+        spd = report()["speed"]
+        check("ToF with no valid reading blocks reversing", abs(spd[0]) < 1e-6 and "无有效读数" in p.tof_limit,
+              f"{spd} {p.tof_limit}")
+        world(tof=[0, 3000, 0, 0])
+        p.spin_for(0.8)
+
         ok, msg = p.call("stop")
         check("stop -> LOCKED", ok and p.wait_state("LOCKED"), f"{ok} {msg} {p.state}")
         before = report()["calls"]
@@ -155,6 +194,18 @@ def main():
         spd = report()["speed"]
         check("locked: motion commands are dropped", abs(spd[0]) < 1e-6 and abs(spd[2]) < 1e-6, str(spd))
         check("locked: node keeps sending zero frames", report()["calls"] > before)
+
+        # EP link loss locks from any state; after it comes back, nothing starts without a fresh clear.
+        p.call("clear"); p.call("arm")
+        p.wait_state("ARMED")
+        world(tof=[0, 3000, 0, 0], disconnect=True)
+        check("link loss while ARMED -> LOCKED", p.wait_state("LOCKED", 3.0), str(p.state))
+        world(tof=[0, 3000, 0, 0])
+        time.sleep(4.0)                                   # EP link retries every 2 s
+        p.spin_for(1.0)
+        ok, msg = p.call("press_start")
+        check("after reconnect: start refused until cleared again", ok is False and p.state == "LOCKED", msg)
+        check("after reconnect: clear works", p.call("clear")[0] and p.wait_state("IDLE"), str(p.state))
     finally:
         node.terminate()
         try:

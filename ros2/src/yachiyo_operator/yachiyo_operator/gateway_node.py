@@ -197,6 +197,7 @@ class OperatorGateway(Node):
                 "mcuText": (self.mcu["message"] or MCU_TEXT[mcu_state]) if fresh else MCU_TEXT["OFFLINE"],
                 "mcu": {"fresh": fresh, "estopReleased": v.get("estop_released") == "True",
                         "estopPresent": v.get("estop_present", "True") == "True",
+                        "tofText": v.get("tof", ""), "tofLimit": v.get("tof_limit", ""),
                         "imuValid": v.get("imu_valid") == "True", "faults": v.get("faults", ""),
                         "pitchDeg": v.get("pitch_deg"), "rollDeg": v.get("roll_deg")},
                 "pose": None if self.pose is None else {"x": self.pose[0], "y": self.pose[1], "yaw": self.pose[2]},

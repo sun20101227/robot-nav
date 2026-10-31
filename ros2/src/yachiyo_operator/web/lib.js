@@ -61,6 +61,8 @@ export function chips(nav) {
   else chip(mcu.estopReleased ? '急停已释放' : '急停按下或未知', mcu.estopReleased ? 'ok' : 'bad');
   chip(mcu.imuValid ? '姿态正常' : '姿态无效', mcu.imuValid ? 'ok' : 'bad');
   if (nav.collision) chip(`碰撞监控：${nav.collision}`, 'bad');
+  if (mcu.tofLimit) chip(mcu.tofLimit, 'bad');
+  else if (mcu.tofText) chip(`ToF ${mcu.tofText}`, 'plain');
   if (nav.minClearanceM != null) chip(`最近障碍 ${nav.minClearanceM.toFixed(2)} m`, nav.minClearanceM < 0.5 ? 'warn' : 'plain');
   return out;
 }

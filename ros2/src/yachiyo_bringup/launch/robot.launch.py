@@ -43,6 +43,8 @@ def generate_launch_description():
         # Speed (outline |v| + |w|*R, m/s): ceiling up to the EP's 3.5 m/s, and the speed every boot starts with.
         DeclareLaunchArgument("max_speed", default_value="3.5"),
         DeclareLaunchArgument("default_speed", default_value="0.10"),
+        # Fitted EP ToF sensors per SDK port: "name:x:y:yaw_deg,..." ("-" skips a port); empty = none fitted.
+        DeclareLaunchArgument("tof_layout", default_value=""),
         Node(package="robot_state_publisher", executable="robot_state_publisher", output="screen",
              parameters=[{"robot_description": robot_description}]),
         # Replaces the ESP32 bridge: EP link, LOCKED/IDLE/ARMED/RUNNING interlock, /odom and /imu/data.
@@ -51,7 +53,8 @@ def generate_launch_description():
                           "sn": LaunchConfiguration("sn"),
                           "envelope_radius_m": 0.35,
                           "max_speed_mps": ParameterValue(LaunchConfiguration("max_speed"), value_type=float),
-                          "default_speed_mps": ParameterValue(LaunchConfiguration("default_speed"), value_type=float)}]),
+                          "default_speed_mps": ParameterValue(LaunchConfiguration("default_speed"), value_type=float),
+                          "tof_layout": ParameterValue(LaunchConfiguration("tof_layout"), value_type=str)}]),
         # LD19 on its USB-UART adapter (udev alias /dev/ld19); confirm `clockwise` on the delivered unit.
         Node(package="yachiyo_base", executable="ld19", output="screen",
              parameters=[{"port": LaunchConfiguration("lidar_port"), "frame_id": "laser", "clockwise": True}]),
