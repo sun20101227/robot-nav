@@ -1,314 +1,340 @@
 // Control page: phone (paired, role "remote") and on-board screen (role "controller").
-// Safety rules live in the gateway; this page only asks. It holds the control lease with heartbeats, hands it back
-// when hidden, never retries a motion command, and sends an explicit zero when the stick is let go.
-import { $, store, api, isToken, stateLabel, stateTone, fmt, chips, replaceChildren, decodeGrid, drawMap } from '/lib.js';
+// Preact + htm for the UI, Leaflet for the map, nipplejs for the stick, Notyf for messages (all in /vendor).
+import { html, render, useState, useEffect, useRef, useMemo } from '/vendor/preact-htm.js';
+import { Notyf } from '/vendor/notyf.js';
+import { Session, api, store, isToken, fmt } from '/core.js';
+import { Icon, useSession, StatusCard, MapView } from '/ui.js';
 
 const TOKEN_KEY = 'yachiyoToken';
 const PRESETS = [0.10, 0.20, 0.30, 0.50, 1.00, 2.00, 3.50];
-
-let token = store.get(TOKEN_KEY);
-let state = null, map = null, grid = null, mapRevision = null, view = null;
-let lease = null, seq = 0, queue = Promise.resolve(), beat = null, poller = null;
-let flashText = '', flashUntil = 0, sliding = false;
-const drive = { vx: 0, w: 0, timer: null };
-
-const holding = () => Boolean(lease && state?.lease?.yours);
-const role = () => state?.you?.role;
 const round2 = (v) => Math.round(v * 100) / 100;
+const toast = new Notyf({ duration: 3500, dismissible: true, ripple: false, position: { x: 'center', y: 'top' },
+  types: [{ type: 'success', background: 'var(--go-solid)' }, { type: 'error', background: 'var(--danger-solid)', duration: 5000 }] });
 
-function flash(text) { flashText = text; flashUntil = Date.now() + 4000; showReason(); }
-function showReason() {
-  const on = Date.now() < flashUntil;
-  $('reason').textContent = on ? flashText : (state?.nav?.reason ?? '');
-  $('reason').classList.toggle('flash', on);
-}
-function show(which) {
-  $('signin').classList.toggle('hidden', which !== 'signin');
-  $('console').classList.toggle('hidden', which !== 'console');
-  $('stopbar').classList.toggle('hidden', which !== 'console');   // lock-stop needs a token: only once signed in
+// ---------- confirm dialog (promise based) ----------
+let askConfirm = null;
+function ConfirmHost() {
+  const ref = useRef(null);
+  const [req, setReq] = useState(null);
+  askConfirm = (opts) => new Promise((resolve) => setReq({ ...opts, resolve }));
+  useEffect(() => { if (req && !ref.current.open) ref.current.showModal(); }, [req]);
+  const done = (ok) => { ref.current.close(); req?.resolve(ok); setReq(null); };
+  return html`
+    <dialog ref=${ref} class="confirm" onCancel=${(e) => { e.preventDefault(); done(false); }}>
+      <div class="confirm-icon"><${Icon} name="circle-alert" size=${28} /></div>
+      <h3>${req?.title}</h3>
+      <p class="muted">${req?.text}</p>
+      <div class="row end">
+        <button type="button" onClick=${() => done(false)}>取消</button>
+        <button type="button" class="danger" onClick=${() => done(true)}>${req?.yes || '确认'}</button>
+      </div>
+    </dialog>`;
 }
 
 // ---------- sign in ----------
-$('pair-go').addEventListener('click', async () => {
-  const code = $('pair-code').value.trim(), device = $('pair-name').value.trim() || '手机';
-  const msg = (t) => { $('pair-msg').textContent = t; };
-  if (!/^[0-9]{6}$/.test(code)) return msg('请输入 6 位数字配对码');
-  try {
-    const { requestId } = await api('/api/pair', { method: 'POST', body: { code, device } });
-    msg('已提交，请在车上屏点“允许”…');
-    for (let i = 0; i < 110; i++) {
-      await new Promise((r) => setTimeout(r, 1000));
-      const reply = await api('/api/pair/status', { method: 'POST', body: { requestId } });
-      if (reply.status === 'approved') { signIn(reply.token); return; }
-      if (reply.status === 'denied') return msg('车上屏拒绝了配对');
-    }
-    msg('等待超时，请重新配对');
-  } catch (e) { msg(e.message); }
-});
-$('token-go').addEventListener('click', () => {
-  const value = $('token').value.trim(); $('token').value = '';
-  if (!isToken(value)) { $('pair-msg').textContent = '令牌格式不对（应为 64 位十六进制）'; return; }
-  signIn(value);
-});
-function signIn(value) { token = value; store.set(TOKEN_KEY, token); start(); }
-$('signout').addEventListener('click', () => { release(); token = null; store.set(TOKEN_KEY, null); stopPolling(); show('signin'); });
-
-// ---------- control lease and commands ----------
-function send(action, args = []) {
-  const run = async () => {
-    if (!lease) { const e = new Error('请先申请控制'); e.status = 0; throw e; }
-    seq += 1;
-    const data = await api('/api/control', { method: 'POST', token,
-      body: { bootId: lease.bootId, leaseId: lease.leaseId, sequence: seq, action, args } });
-    state = data; render();
-    return data;
+function SignIn({ onToken }) {
+  const [mode, setMode] = useState('pair');
+  const [code, setCode] = useState(''), [name, setName] = useState(''), [tok, setTok] = useState('');
+  const [busy, setBusy] = useState(''), [err, setErr] = useState('');
+  const pair = async (e) => {
+    e.preventDefault(); setErr('');
+    if (!/^[0-9]{6}$/.test(code)) return setErr('请输入 6 位数字配对码');
+    try {
+      setBusy('正在提交…');
+      const { requestId } = await api('/api/pair', { method: 'POST', body: { code, device: name.trim() || '手机' } });
+      setBusy('已提交，请在车上屏点“允许”…');
+      for (let i = 0; i < 110; i++) {
+        await new Promise((r) => setTimeout(r, 1000));
+        const r = await api('/api/pair/status', { method: 'POST', body: { requestId } });
+        if (r.status === 'approved') { toast.success('配对成功'); onToken(r.token); return; }
+        if (r.status === 'denied') { setBusy(''); return setErr('车上屏拒绝了配对'); }
+      }
+      setBusy(''); setErr('等待超时，请重新配对');
+    } catch (ex) { setBusy(''); setErr(ex.message); }
   };
-  const p = queue.then(run, run);
-  queue = p.catch(() => {});
-  return p.catch((e) => {
-    flash(e.message);
-    if (e.status === 409 && /会话/.test(e.message)) dropLease();
-    throw e;
-  });
-}
-const act = (action, args) => send(action, args).catch(() => {});
-
-async function acquire() {
-  try {
-    const data = await api('/api/lease', { method: 'POST', token, body: { owner: role() === 'remote' ? '手机' : '车上屏' } });
-    lease = data; seq = 0;
-    clearInterval(beat);
-    // Holding the stick renews the lease itself (manualDrive), so the heartbeat pauses meanwhile.
-    beat = setInterval(() => { if (lease && !document.hidden && !drive.timer) act('heartbeat'); },
-      Math.max(100, Math.floor(data.ttlMs / 3.3)));
-    await poll();
-  } catch (e) { flash(e.message); }
-}
-function release() {
-  if (!lease) return;
-  seq += 1;
-  api('/api/control', { method: 'POST', token, keepalive: true,
-    body: { bootId: lease.bootId, leaseId: lease.leaseId, sequence: seq, action: 'release', args: [] } }).catch(() => {});
-  dropLease();
-}
-function dropLease() { lease = null; clearInterval(beat); beat = null; stopDrive(false); render(); }
-
-$('acquire').addEventListener('click', acquire);
-$('release').addEventListener('click', release);
-$('clear').addEventListener('click', () => act('clearFaults'));
-$('pause').addEventListener('click', () => act('pause'));
-$('goal-take').addEventListener('click', () => state?.pendingGoal && act('acceptGoal', [state.pendingGoal.id]));
-$('car-start').addEventListener('click', () => act('pressStart'));
-$('manual-on').addEventListener('click', () => act('startManual'));
-$('pair-open').addEventListener('click', () => act('openPairing'));
-$('sim-press').addEventListener('click', () =>
-  api('/api/sim', { method: 'POST', token, body: { name: 'pressStart' } }).then((d) => { state = d; render(); }, (e) => flash(e.message)));
-$('pair-requests').addEventListener('click', (e) => { const b = e.target.closest('button[data-act]'); if (b) act(b.dataset.act, [b.dataset.id]); });
-$('devices').addEventListener('click', (e) => { const b = e.target.closest('button[data-dev]'); if (b) act('revokeDevice', [b.dataset.dev]); });
-
-// Leaving the page (screen off, app switch) hands control back; the car locks when the lease lapses anyway.
-document.addEventListener('visibilitychange', () => { if (document.hidden) release(); });
-window.addEventListener('pagehide', release);
-
-// Lock-stop needs no lease and is never rate limited.
-$('stop').addEventListener('click', async () => {
-  try { state = await api('/api/stop', { method: 'POST', token, body: {} }); dropLease(); flash('已锁停（软件锁停，不是实体急停）'); }
-  catch (e) { flash(`锁停请求失败：${e.message}。请关闭 EP 电源！`); }
-});
-
-// ---------- confirm dialog ----------
-function confirmBox(title, text, yes) {
-  return new Promise((resolve) => {
-    const d = $('confirm');
-    $('confirm-title').textContent = title; $('confirm-text').textContent = text; $('confirm-yes').textContent = yes;
-    const done = (ok) => { d.close(); $('confirm-yes').onclick = null; $('confirm-no').onclick = null; resolve(ok); };
-    $('confirm-yes').onclick = () => done(true);
-    $('confirm-no').onclick = () => done(false);
-    d.oncancel = (e) => { e.preventDefault(); done(false); };
-    d.showModal();
-  });
+  const useToken = (e) => {
+    e.preventDefault();
+    const v = tok.trim(); setTok('');
+    if (!isToken(v)) return setErr('令牌格式不对（应为 64 位十六进制）');
+    onToken(v);
+  };
+  return html`
+    <main class="signin">
+      <div class="brand-hero"><div class="logo"><${Icon} name="bot" size=${34} /></div><h1>八千代</h1><p class="muted">RoboMaster EP 遥控台</p></div>
+      <div class="segmented">
+        <button type="button" class=${mode === 'pair' ? 'on' : ''} onClick=${() => { setMode('pair'); setErr(''); }}><${Icon} name="smartphone" size=${16} />手机配对</button>
+        <button type="button" class=${mode === 'token' ? 'on' : ''} onClick=${() => { setMode('token'); setErr(''); }}><${Icon} name="monitor" size=${16} />车上屏 / 电脑</button>
+      </div>
+      ${mode === 'pair' ? html`
+        <form class="card stack" onSubmit=${pair}>
+          <p class="muted small">在车上屏“设置”页点“开放配对”，输入屏上的 6 位数字，再请车上屏点“允许”。</p>
+          <label>配对码<input class="code-input" inputmode="numeric" autocomplete="one-time-code" maxlength="6" placeholder="••••••"
+            value=${code} onInput=${(e) => setCode(e.target.value.replace(/\D/g, ''))} /></label>
+          <label>本机名称<input maxlength="40" placeholder="例如：小王的手机" value=${name} onInput=${(e) => setName(e.target.value)} /></label>
+          <button class="primary big" type="submit" disabled=${Boolean(busy)}>${busy || '请求配对'}</button>
+        </form>` : html`
+        <form class="card stack" onSubmit=${useToken}>
+          <p class="muted small">控制令牌在板上终端里查看（见操作卡），不要截图外发。</p>
+          <label>控制令牌<input type="password" autocomplete="off" placeholder="64 位十六进制" value=${tok} onInput=${(e) => setTok(e.target.value)} /></label>
+          <button class="primary big" type="submit">进入</button>
+        </form>`}
+      ${err && html`<p class="error-text" role="alert"><${Icon} name="circle-alert" size=${16} />${err}</p>`}
+    </main>`;
 }
 
-// ---------- speed ----------
-async function setSpeed(v) {
-  const s = state?.speed;
-  if (!s || !holding()) { flash('请先申请控制'); render(); return; }
-  v = round2(Math.min(s.ceilingMps, Math.max(s.minMps, v)));
-  if (v > s.confirmAboveMps) {
-    const ok = await confirmBox(`速度上限调到 ${fmt.speed(v)}？`,
-      '速度越高，停下需要的距离越长；现在没有物理急停。请确认周围没有人、随时能按锁停或关掉 EP 电源。', '确认提速');
-    if (!ok) { render(); return; }
-    await act('setSpeed', [v, 'high-speed-confirmed']);
+// ---------- next step guide ----------
+const STEPS = ['控制权', '清锁', '布防', '启动', '运行'];
+function NextStep({ session, setTab }) {
+  const s = session.state, nav = s.nav, mcu = nav.mcuState, mine = session.holding, controller = session.role === 'controller';
+  let step = 0, title, hint, actions = [];
+  const btn = (label, icon, onClick, cls = 'primary') => html`<button type="button" class=${cls} onClick=${onClick}><${Icon} name=${icon} size=${18} />${label}</button>`;
+  if (!nav.mcu?.fresh) {
+    title = '底盘离线'; hint = '检查 EP 电源、USB 连接和服务状态。底盘离线时不能清锁。';
+  } else if (!mine) {
+    if (s.lease) { title = `${s.lease.owner} 正在控制`; hint = '等对方交还控制，或控制租约到期后再申请。'; }
+    else { title = '申请控制'; hint = '同一时间只有一个控制者；页面切到后台会自动交还。'; actions = [btn('申请控制', 'hand', () => session.acquire())]; }
+  } else if (mcu === 'LOCKED') {
+    step = 1; title = '人工清锁'; hint = '确认小车周围安全后清锁。清锁后仍不会动。';
+    actions = [btn('人工清锁', 'lock-open', () => session.act('clearFaults'))];
+  } else if (mcu === 'IDLE') {
+    step = 2; title = '选择目标或手动驾驶'; hint = '导航：在地图上点目标，再滑动启动。手动：进入手动遥控。';
+    actions = [btn('选目标', 'map-pin', () => setTab('nav'), ''), btn('手动遥控', 'gamepad-2', () => { session.act('startManual'); setTab('drive'); }, '')];
+  } else if (mcu === 'ARMED') {
+    step = 3; title = '在车上屏按启动';
+    hint = controller ? '确认现场安全后按下“车上启动”；按下前小车不会动。' : '请到车上屏按“车上启动”；手机不能启动。';
+    if (controller) actions = [btn('车上启动', 'play', () => session.act('pressStart'), 'go big')];
   } else {
-    await act('setSpeed', [v]);
+    step = 4; title = nav.state === 'NAVIGATING' ? '导航中' : nav.state === 'ARRIVED' ? '已到达目标' : '运行中';
+    hint = nav.state === 'NAVIGATING' ? '可随时暂停或锁停。' : '按住摇杆驾驶，或在地图上选新目标后滑动。';
+    actions = [btn('暂停', 'pause', () => session.act('pause'), '')];
   }
+  return html`
+    <section class="card next">
+      <ol class="stepper">${STEPS.map((label, i) => html`
+        <li class=${i < step ? 'done' : i === step ? 'now' : ''}><span>${i < step ? html`<${Icon} name="check" size=${14} />` : i + 1}</span>${label}</li>`)}
+      </ol>
+      <h2>${title}</h2>
+      <p class="muted small">${hint}</p>
+      ${actions.length > 0 && html`<div class="row">${actions}</div>`}
+    </section>`;
 }
-$('presets').addEventListener('click', (e) => { const b = e.target.closest('button[data-v]'); if (b) setSpeed(Number(b.dataset.v)); });
-$('speed-slider').addEventListener('input', (e) => { sliding = true; $('speed-now').textContent = fmt.speed(Number(e.target.value)); });
-$('speed-slider').addEventListener('change', (e) => { sliding = false; setSpeed(Number(e.target.value)); });
-
-// ---------- map ----------
-$('map').addEventListener('click', (e) => {
-  if (!view) return;
-  if (!holding()) { flash('先申请控制，再点地图选目标'); return; }
-  const r = e.currentTarget.getBoundingClientRect();
-  const [x, y] = view.toWorld(e.clientX - r.left, e.clientY - r.top);
-  act('selectTarget', [[round2(x), round2(y)]]);
-});
 
 // ---------- slide to start ----------
-(function slide() {
-  const track = $('slide'), knob = track.querySelector('.knob');
-  let dragging = false, startX = 0, offset = 0;
-  const max = () => track.clientWidth - knob.clientWidth - 8;
-  const set = (x) => { offset = Math.max(0, Math.min(max(), x)); knob.style.left = `${4 + offset}px`; track.setAttribute('aria-valuenow', String(Math.round(offset / max() * 100))); };
-  const fire = () => act('start', role() === 'remote' ? ['slide-confirmed'] : []);
-  track.addEventListener('pointerdown', (e) => {
-    if (track.classList.contains('disabled')) { flash(holding() ? '先在地图上选目标' : '请先申请控制'); return; }
-    dragging = true; startX = e.clientX - offset; track.setPointerCapture(e.pointerId);
-  });
-  track.addEventListener('pointermove', (e) => { if (dragging) set(e.clientX - startX); });
-  const end = () => { if (!dragging) return; dragging = false; if (offset >= max() - 4) fire(); set(0); };
-  track.addEventListener('pointerup', end);
-  track.addEventListener('pointercancel', end);
-  track.addEventListener('keydown', (e) => { if ((e.key === 'Enter' || e.key === ' ') && !track.classList.contains('disabled')) { e.preventDefault(); fire(); } });
-})();
-
-// ---------- manual drive: hold to move, release stops ----------
-const canDrive = () => holding() && Boolean(state?.nav?.manual);
-function pushDrive() { send('manualDrive', [drive.vx, drive.w]).catch(() => stopDrive(false)); }
-function stopDrive(sendZero) {
-  if (drive.timer) { clearInterval(drive.timer); drive.timer = null; }
-  drive.vx = 0; drive.w = 0;
-  const s = $('joy').querySelector('.stick'); s.style.left = '64px'; s.style.top = '64px';
-  if (sendZero) pushDrive();                       // explicit zero: do not wait for the 0.3 s timeout
+function Slide({ enabled, onDone, label }) {
+  const track = useRef(null), [x, setX] = useState(0), drag = useRef(null);
+  const max = () => (track.current ? track.current.clientWidth - 60 : 1);
+  const down = (e) => { if (!enabled) return; drag.current = e.clientX - x; e.currentTarget.setPointerCapture(e.pointerId); };
+  const move = (e) => { if (drag.current != null) setX(Math.max(0, Math.min(max(), e.clientX - drag.current))); };
+  const up = () => { if (drag.current == null) return; drag.current = null; if (x >= max() - 6) onDone(); setX(0); };
+  return html`
+    <div ref=${track} class=${`slide ${enabled ? '' : 'off'}`} role="button" tabindex="0" aria-label=${label} aria-disabled=${!enabled}
+         onPointerDown=${down} onPointerMove=${move} onPointerUp=${up} onPointerCancel=${up}
+         onKeyDown=${(e) => { if (enabled && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); onDone(); } }}>
+      <span class="slide-fill" style=${{ width: `${x + 56}px` }}></span>
+      <span class="slide-label">${label}</span>
+      <span class="slide-knob" style=${{ transform: `translateX(${x}px)` }}><${Icon} name="play" size=${22} /></span>
+    </div>`;
 }
-(function joystick() {
-  const pad = $('joy'), stick = pad.querySelector('.stick');
-  let active = false;
-  const update = (e) => {
-    const r = pad.getBoundingClientRect(), lim = r.width / 2 - 36;
-    let dx = e.clientX - r.left - r.width / 2, dy = e.clientY - r.top - r.height / 2;
-    const d = Math.hypot(dx, dy);
-    if (d > lim) { dx *= lim / d; dy *= lim / d; }
-    stick.style.left = `${64 + dx}px`; stick.style.top = `${64 + dy}px`;
-    const s = state?.speed;
-    drive.vx = round2((-dy / lim) * (s?.limitMps ?? 0.1));            // up = forward
-    drive.w = round2((-dx / lim) * (s?.teleopRadps ?? 0.3));           // left = turn left
+
+// ---------- navigation tab ----------
+function NavPanel({ session }) {
+  const s = session.state, nav = s.nav, mine = session.holding, goal = s.pendingGoal;
+  const [pick, setPick] = useState(null);
+  const onPick = (p) => {
+    if (!session.holding) { toast.error('先申请控制，再点地图选目标'); return; }
+    setPick([round2(p[0]), round2(p[1])]);
   };
-  pad.addEventListener('pointerdown', (e) => {
-    if (!canDrive()) { flash(holding() ? '先点“进入手动遥控”，再在车上屏按启动' : '请先申请控制'); return; }
-    active = true; pad.setPointerCapture(e.pointerId); update(e);
-    if (!drive.timer) { pushDrive(); drive.timer = setInterval(pushDrive, 100); }
-  });
-  pad.addEventListener('pointermove', (e) => { if (active) update(e); });
-  const end = () => { if (!active) return; active = false; stopDrive(true); };
-  pad.addEventListener('pointerup', end);
-  pad.addEventListener('pointercancel', end);
-})();
-
-// ---------- tabs ----------
-document.querySelector('.tabs').addEventListener('click', (e) => {
-  const b = e.target.closest('button[data-tab]'); if (!b) return;
-  document.querySelectorAll('.tabs button').forEach((t) => t.setAttribute('aria-selected', String(t === b)));
-  document.querySelectorAll('.tabpanel').forEach((p) => p.classList.toggle('hidden', p.id !== `tab-${b.dataset.tab}`));
-  render();
-});
-
-// ---------- rendering ----------
-function button(text, attrs, cls = '') {
-  const b = document.createElement('button'); b.type = 'button'; b.textContent = text; if (cls) b.className = cls;
-  Object.entries(attrs).forEach(([k, v]) => { b.dataset[k] = v; });
-  b.disabled = !holding();
-  return b;
-}
-function item(label, ...buttons) {
-  const row = document.createElement('div'); row.className = 'item';
-  const span = document.createElement('span'); span.textContent = label;
-  const box = document.createElement('span'); box.className = 'row'; box.append(...buttons);
-  row.append(span, box); return row;
+  const confirmPick = async () => { const p = pick; setPick(null); const r = await session.act('selectTarget', [p]); if (r) toast.success(`目标已设为 ${fmt.pt(p)}`); };
+  const canSlide = mine && Boolean(nav.target) && nav.state !== 'NAVIGATING' && ['IDLE', 'RUNNING'].includes(nav.mcuState);
+  return html`
+    ${goal && html`
+      <section class="card callout">
+        <div class="row"><${Icon} name="radio" /><span class="grow">语音助手提议去 <b>${fmt.pt(goal.target)}</b>（${Math.ceil(goal.remainingMs / 1000)} 秒内有效）</span>
+          <button type="button" class="primary" disabled=${!mine} onClick=${() => session.act('acceptGoal', [goal.id])}>采纳</button></div>
+      </section>`}
+    <section class="card flush">
+      <${MapView} grid=${session.map} nav=${nav} pendingGoal=${goal?.target} pick=${pick} onPick=${onPick} />
+      ${pick && html`
+        <div class="pickbar">
+          <${Icon} name="crosshair" /><span class="grow">设为目标 <b>${fmt.pt(pick)}</b>？</span>
+          <button type="button" onClick=${() => setPick(null)}>取消</button>
+          <button type="button" class="primary" onClick=${confirmPick}>设为目标</button>
+        </div>`}
+    </section>
+    <section class="card stack">
+      <${Slide} enabled=${canSlide} label=${nav.target ? '向右滑动：开始导航' : '先在地图上选目标'}
+        onDone=${() => session.act('start', session.role === 'remote' ? ['slide-confirmed'] : [])} />
+      <p class="muted small">滑动后小车进入布防，还要在车上屏按“车上启动”才会出发。</p>
+    </section>`;
 }
 
-function render() {
-  if (!state) return;
-  const nav = state.nav, mine = holding(), speed = state.speed, controller = role() === 'controller';
-  $('mode').textContent = state.mode === 'network-simulation' ? '仿真' : '实车';
-  $('state').textContent = stateLabel(nav.state); $('state').className = `state ${stateTone(nav.state)}`;
-  $('owner').textContent = state.lease ? `控制者：${state.lease.owner}${state.lease.yours ? '（本机）' : ''}` : '无人控制';
-  showReason();
-  replaceChildren($('chips'), chips(nav));
-  $('m-speed').textContent = nav.command ? nav.command.linear.toFixed(2) : '—';
-  $('m-turn').textContent = nav.command ? nav.command.angular.toFixed(2) : '—';
-  $('m-limit').textContent = speed ? speed.limitMps.toFixed(2) : '—';
-
-  $('acquire').disabled = Boolean(state.lease);
-  $('release').disabled = !mine;
-  $('clear').disabled = !mine;
-
-  if (speed) {
-    if (!sliding) $('speed-now').textContent = fmt.speed(speed.limitMps);
-    $('speed-range').textContent = `${speed.minMps.toFixed(2)}–${speed.ceilingMps.toFixed(2)} m/s，默认 ${speed.defaultMps.toFixed(2)}`;
-    const presets = PRESETS.filter((v) => v <= speed.ceilingMps + 1e-9)
-      .map((v) => button(v.toFixed(2), { v: String(v) }, `${Math.abs(v - speed.limitMps) < 1e-6 ? 'on' : ''} ${v > speed.confirmAboveMps ? 'fast' : ''}`.trim()));
-    replaceChildren($('presets'), presets);
-    $('presets').querySelectorAll('button').forEach((b) => { b.disabled = !mine; });
-    const sl = $('speed-slider');
-    sl.min = String(speed.minMps); sl.max = String(speed.ceilingMps); sl.disabled = !mine;
-    if (!sliding) sl.value = String(speed.limitMps);
-  }
-
-  const goal = state.pendingGoal;
-  $('goal').classList.toggle('hidden', !goal);
-  if (goal) { $('goal-at').textContent = fmt.point(goal.target); $('goal-left').textContent = String(Math.ceil(goal.remainingMs / 1000)); $('goal-take').disabled = !mine; }
-  $('target').textContent = nav.target ? `目标 ${fmt.point(nav.target)}` : (mine ? '点地图选目标' : '持有控制后点地图选目标');
-  $('slide').classList.toggle('disabled', !mine || !nav.target || nav.state === 'NAVIGATING');
-  const armed = nav.mcuState === 'ARMED';
-  $('armed').classList.toggle('hidden', !armed);
-  $('car-start').classList.toggle('hidden', !controller);
-  $('car-start').disabled = !(mine && armed);
-  $('pause').disabled = !mine;
-
-  $('manual-on').disabled = !mine;
-  $('joy').classList.toggle('disabled', !canDrive());
-  if (speed) $('joy-limit').textContent = `摇杆推满：${fmt.speed(speed.limitMps)}，转向 ${speed.teleopRadps.toFixed(2)} rad/s`;
-
-  $('tools-tab').classList.toggle('hidden', !controller);
-  if (controller) {
-    $('pair-show').textContent = state.pairing?.code || '——';
-    $('pair-open').disabled = !mine;
-    replaceChildren($('pair-requests'), (state.pairing?.requests || []).map((r) =>
-      item(`${r.device} 请求配对`, button('允许', { act: 'approvePairing', id: r.id }, 'primary'), button('拒绝', { act: 'denyPairing', id: r.id }))));
-    const devs = (state.devices || []).map((d) => item(`${d.name}`, button('撤销', { dev: d.id })));
-    if (devs.length) replaceChildren($('devices'), devs);
-    else { const p = document.createElement('p'); p.className = 'muted small'; p.textContent = '暂无'; replaceChildren($('devices'), [p]); }
-    $('sim').classList.toggle('hidden', state.mode !== 'network-simulation');
-    document.querySelectorAll('#pair-requests button, #devices button').forEach((b) => { b.disabled = !mine; });
-  }
-  if (!$('tab-nav').classList.contains('hidden')) view = drawMap($('map'), map, grid, nav, goal?.target);
+// ---------- manual drive tab ----------
+function DrivePanel({ session }) {
+  const zone = useRef(null), canRef = useRef(false);
+  const s = session.state, nav = s.nav, speed = s.speed, mine = session.holding;
+  const canDrive = mine && Boolean(nav.manual);
+  canRef.current = canDrive;
+  const [live, setLive] = useState({ vx: 0, w: 0 });
+  useEffect(() => {
+    const accent = getComputedStyle(document.documentElement).getPropertyValue('--accent').trim();
+    // Dynamic: the stick is centred where the finger lands and directions are measured from there. A static stick
+    // caches its centre in page coordinates when created; created in a hidden tab or after any layout shift above
+    // it, that centre is wrong and "forward" can come out as "backward".
+    const mgr = window.nipplejs.create({ zone: zone.current, mode: 'dynamic', size: 170, color: accent, fadeTime: 120 });
+    const cmd = { vx: 0, w: 0 };
+    let timer = null;
+    const push = () => session.send('manualDrive', [cmd.vx, cmd.w]).catch(() => halt());
+    const halt = () => { clearInterval(timer); timer = null; session.driving = false; cmd.vx = 0; cmd.w = 0; setLive({ vx: 0, w: 0 }); };
+    mgr.on('start', () => {
+      if (!canRef.current) { toast.error(session.holding ? '先“进入手动遥控”，再在车上屏按启动' : '请先申请控制'); return; }
+      session.driving = true; push(); timer = setInterval(push, 100);
+    });
+    mgr.on('move', (_, d) => {
+      if (!timer) return;
+      const sp = session.state.speed;
+      cmd.vx = round2(d.vector.y * sp.limitMps);          // up = forward
+      cmd.w = round2(-d.vector.x * sp.teleopRadps);       // left = turn left
+      setLive({ vx: cmd.vx, w: cmd.w });
+    });
+    mgr.on('end', () => { if (timer) { halt(); push(); } });   // explicit zero: do not wait for the 0.3 s timeout
+    return () => { const active = Boolean(timer); halt(); if (active) push(); mgr.destroy(); };
+  }, [session]);
+  return html`
+    <section class="card stack">
+      <div class="row">
+        <div class="readout"><b>${live.vx.toFixed(2)}</b><span>指令 m/s</span></div>
+        <div class="readout"><b>${nav.command.linear.toFixed(2)}</b><span>实际 m/s</span></div>
+        <div class="readout"><b>${live.w.toFixed(2)}</b><span>转向 rad/s</span></div>
+      </div>
+      <div class=${`joyzone ${canDrive ? '' : 'off'}`} ref=${zone} aria-label="摇杆：按住驾驶，松手即停">
+        <div class="joy-hint"><${Icon} name="move" size=${30} /><span>在这里按住并拖动</span><span class="small">向上前进 · 向下后退 · 左右转向</span></div>
+        ${!canDrive && html`<div class="joy-overlay">
+          <${Icon} name="lock" size=${28} />
+          <p>${!mine ? '请先申请控制' : nav.mcuState === 'IDLE' ? '点下面“进入手动遥控”，再在车上屏按启动' : nav.mcuState === 'ARMED' ? '已布防：在车上屏按“车上启动”' : nav.mcuState === 'LOCKED' ? '先人工清锁' : '导航中：先暂停再手动'}</p>
+        </div>`}
+      </div>
+      <p class="muted small center">推满 = ${fmt.mps(speed.limitMps)}，转向 ${speed.teleopRadps.toFixed(2)} rad/s · 只前后和转向，不横移 · 松手即停</p>
+      <button type="button" disabled=${!mine || nav.mcuState !== 'IDLE'} onClick=${() => session.act('startManual')}><${Icon} name="gamepad-2" />进入手动遥控</button>
+    </section>`;
 }
 
-// ---------- polling ----------
-async function loadMap() {
-  if (state && state.nav.mapRevision === mapRevision) return;
-  map = await api('/api/map', { token }); mapRevision = map.revision; grid = decodeGrid(map);
+// ---------- speed tab ----------
+function SpeedPanel({ session }) {
+  const s = session.state, sp = s.speed, mine = session.holding;
+  const [drag, setDrag] = useState(null);
+  const shown = drag ?? sp.limitMps;
+  const apply = async (v) => {
+    setDrag(null);
+    v = round2(Math.min(sp.ceilingMps, Math.max(sp.minMps, v)));
+    if (!session.holding) { toast.error('请先申请控制'); return; }
+    if (v > sp.confirmAboveMps) {
+      const ok = await askConfirm({ title: `速度上限调到 ${fmt.mps(v)}？`, yes: '确认提速',
+        text: '速度越高，停下需要的距离越长；现在没有物理急停。请确认周围没有人，随时能按锁停或关 EP 电源。' });
+      if (!ok) return;
+      if (await session.act('setSpeed', [v, 'high-speed-confirmed'])) toast.success(`速度上限 ${fmt.mps(v)}`);
+    } else if (await session.act('setSpeed', [v])) toast.success(`速度上限 ${fmt.mps(v)}`);
+  };
+  const pct = Math.min(1, shown / sp.ceilingMps);
+  return html`
+    <section class="card stack">
+      <div class="gauge" style=${{ '--p': pct }}>
+        <div class="gauge-inner"><b>${shown.toFixed(2)}</b><span>m/s 速度上限</span></div>
+      </div>
+      <div class="presets">${PRESETS.filter((v) => v <= sp.ceilingMps + 1e-9).map((v) => html`
+        <button type="button" disabled=${!mine} class=${`${Math.abs(v - sp.limitMps) < 1e-6 ? 'on' : ''} ${v > sp.confirmAboveMps ? 'fast' : ''}`}
+          onClick=${() => apply(v)}>${v.toFixed(2)}</button>`)}</div>
+      <input type="range" min=${sp.minMps} max=${sp.ceilingMps} step="0.05" value=${shown} disabled=${!mine} aria-label="速度上限"
+        onInput=${(e) => setDrag(Number(e.target.value))} onChange=${(e) => apply(Number(e.target.value))} />
+      <div class="row muted small"><span class="grow">${sp.minMps.toFixed(2)}</span><span>默认 ${sp.defaultMps.toFixed(2)}</span><span class="grow right">${sp.ceilingMps.toFixed(2)}</span></div>
+      <ul class="notes muted small">
+        <li>导航和手动都按这个上限走；底盘节点会再把一次关。</li>
+        <li>超过 ${sp.confirmAboveMps.toFixed(1)} m/s 要二次确认；每次开机恢复默认。</li>
+        <li>没有物理急停之前，有人在场时不要超过 0.5 m/s。</li>
+      </ul>
+    </section>`;
 }
-async function poll() {
-  if (!token) return;
-  try {
-    state = await api('/api/state', { token });
-    if (lease && !state.lease?.yours) dropLease();
-    await loadMap();
-    $('link').classList.remove('off');
-    render();
-  } catch (e) {
-    $('link').classList.add('off');
-    if (e.status === 401) { token = null; store.set(TOKEN_KEY, null); dropLease(); stopPolling(); show('signin'); $('pair-msg').textContent = '登录已失效，请重新配对'; }
-    else flash(e.message);
-  }
-}
-function stopPolling() { clearInterval(poller); poller = null; }
-function start() { show('console'); stopPolling(); poll(); poller = setInterval(() => { if (!document.hidden) poll(); }, 400); }
 
-matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => { grid = decodeGrid(map); render(); });
-window.addEventListener('resize', render);
-if (token) start(); else show('signin');
+// ---------- settings tab ----------
+function ToolsPanel({ session, onSignOut }) {
+  const s = session.state, mine = session.holding, controller = session.role === 'controller';
+  const pairing = s.pairing;
+  return html`
+    ${controller && html`
+      <section class="card stack">
+        <h2><${Icon} name="smartphone" size=${18} /> 手机配对</h2>
+        <div class="row"><span class="code grow">${pairing?.code || '——————'}</span>
+          <button type="button" disabled=${!mine} onClick=${() => session.act('openPairing')}>开放配对 60 秒</button></div>
+        ${(pairing?.requests || []).map((r) => html`
+          <div class="item"><span class="grow">${r.device} 请求配对</span>
+            <button type="button" disabled=${!mine} onClick=${() => session.act('denyPairing', [r.id])}>拒绝</button>
+            <button type="button" class="primary" disabled=${!mine} onClick=${() => session.act('approvePairing', [r.id])}>允许</button></div>`)}
+      </section>
+      <section class="card stack">
+        <h2><${Icon} name="wifi" size=${18} /> 已配对设备</h2>
+        ${(s.devices || []).length ? s.devices.map((d) => html`
+          <div class="item"><span class="grow">${d.name}<span class="muted small"> · ${Math.round(d.lastSeenAgoMs / 1000)} 秒前在线</span></span>
+            <button type="button" disabled=${!mine} onClick=${() => session.act('revokeDevice', [d.id])}>撤销</button></div>`)
+          : html`<p class="muted small">暂无</p>`}
+      </section>`}
+    ${s.mode === 'network-simulation' && controller && html`
+      <section class="card stack"><h2><${Icon} name="zap" size=${18} /> 仿真</h2>
+        <button type="button" onClick=${() => session.simPress().catch((e) => toast.error(e.message))}>模拟：车上启动按钮</button></section>`}
+    <section class="card stack">
+      <h2><${Icon} name="settings" size=${18} /> 本机</h2>
+      <p class="muted small">身份：${controller ? '车上屏（可启动、可配对）' : '手机（不能启动）'} · ${s.mode === 'network-simulation' ? '仿真' : '实车'}</p>
+      <button type="button" onClick=${onSignOut}><${Icon} name="log-out" />退出本机登录</button>
+    </section>`;
+}
+
+// ---------- shell ----------
+const TABS = [['nav', '导航', 'navigation'], ['drive', '手动', 'gamepad-2'], ['speed', '速度', 'gauge'], ['tools', '设置', 'settings']];
+
+function Console({ session, onSignOut }) {
+  useSession(session);
+  const [tab, setTab] = useState('nav');
+  const s = session.state;
+  if (!s) return html`<div class="splash"><div class="spinner"></div><p>正在连接小车…</p></div>`;
+  const mine = session.holding;
+  const stop = async () => {
+    try { await session.lockStop(); toast.success('已锁停（软件锁停，不是实体急停）'); }
+    catch (e) { toast.error(`锁停请求失败：${e.message}。请关闭 EP 电源！`); }
+  };
+  return html`
+    <header class="topbar">
+      <div class="logo small"><${Icon} name="bot" size=${20} /></div>
+      <b>八千代</b><span class=${`badge ${s.mode === 'network-simulation' ? 'sim' : 'real'}`}>${s.mode === 'network-simulation' ? '仿真' : '实车'}</span>
+      <span class="grow"></span>
+      ${mine && html`<button type="button" class="ghost small" onClick=${() => session.release()}><${Icon} name="hand" size=${16} />交还控制</button>`}
+      <span class=${`link ${session.online ? 'on' : 'off'}`} title=${session.online ? '已连接' : '连接中断'}><${Icon} name=${session.online ? 'wifi' : 'wifi-off'} size=${18} /></span>
+    </header>
+    <main class="content">
+      <${StatusCard} s=${s} />
+      <${NextStep} session=${session} setTab=${setTab} />
+      <div hidden=${tab !== 'nav'}><${NavPanel} session=${session} /></div>
+      <div hidden=${tab !== 'drive'}><${DrivePanel} session=${session} /></div>
+      <div hidden=${tab !== 'speed'}><${SpeedPanel} session=${session} /></div>
+      <div hidden=${tab !== 'tools'}><${ToolsPanel} session=${session} onSignOut=${onSignOut} /></div>
+    </main>
+    <button type="button" class="stop-fab" onClick=${stop}><${Icon} name="octagon-x" size=${26} />锁停</button>
+    <nav class="tabbar">${TABS.map(([id, label, icon]) => html`
+      <button type="button" class=${tab === id ? 'on' : ''} onClick=${() => setTab(id)} aria-current=${tab === id ? 'page' : null}>
+        <${Icon} name=${icon} size=${22} /><span>${label}</span></button>`)}</nav>`;
+}
+
+function App() {
+  const [token, setToken] = useState(store.get(TOKEN_KEY));
+  const session = useMemo(() => token && new Session(token, {
+    onSignedOut: () => { store.set(TOKEN_KEY, null); setToken(null); toast.error('登录已失效，请重新配对或输入令牌'); },
+    onError: (e) => toast.error(e.message),
+  }), [token]);
+  useEffect(() => {
+    if (!session) return undefined;
+    session.start();
+    return () => { session.release(); session.stopPolling(); };
+  }, [session]);
+  const signOut = () => { store.set(TOKEN_KEY, null); setToken(null); };
+  return html`${session ? html`<${Console} session=${session} onSignOut=${signOut} />` : html`<${SignIn} onToken=${(t) => { store.set(TOKEN_KEY, t); setToken(t); }} />`}
+    <${ConfirmHost} />`;
+}
+
+render(html`<${App} />`, document.getElementById('app'));

@@ -17,8 +17,12 @@ from typing import Callable, Iterable, Optional
 from .core import Authority, AuthorityError
 
 MAX_BODY = 262_144
-STATIC_FILES = {"/": "index.html", "/index.html": "index.html", "/display.html": "display.html",
-                "/app.js": "app.js", "/display.js": "display.js", "/lib.js": "lib.js", "/style.css": "style.css"}
+# Fixed allow-list (nothing else under web/ is served). vendor/ holds pinned third-party builds (see LICENSES.md),
+# served from here so the pages work offline and stay within the CSP.
+STATIC_FILES = {"/": "index.html", "/index.html": "index.html", "/display.html": "display.html", "/style.css": "style.css",
+                **{f"/{n}": n for n in ("app.js", "display.js", "core.js", "ui.js", "map.js", "icons.js")},
+                **{f"/vendor/{n}": f"vendor/{n}" for n in ("preact-htm.js", "leaflet.js", "leaflet.css", "nipplejs.js",
+                                                          "notyf.js", "notyf.css")}}
 CSP = ("default-src 'self'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self' data:; "
        "object-src 'none'; frame-ancestors 'none'; base-uri 'none'")
 BEARER = re.compile(r"^Bearer ([a-f0-9]{64})$")
@@ -94,7 +98,8 @@ class Gateway:
                 except OSError:
                     return self._error(404, "资源不存在")
                 mime = "text/css" if name.endswith(".css") else "text/javascript" if name.endswith(".js") else "text/html"
-                return 200, f"{mime}; charset=utf-8", data, "no-cache"
+                # Pinned third-party builds never change under the same name; the app's own files always revalidate.
+                return 200, f"{mime}; charset=utf-8", data, "max-age=86400" if name.startswith("vendor/") else "no-cache"
             if method not in ("GET", "POST"):
                 return self._error(405, "方法不支持")
             if method == "POST" and headers.get("x-robot-request") != "1":

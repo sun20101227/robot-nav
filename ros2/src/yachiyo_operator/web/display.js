@@ -1,55 +1,53 @@
-// Read-only status board (observer token): the 20-inch screen or any spectator device. Sends nothing but GETs.
-import { $, store, api, isToken, stateLabel, stateTone, fmt, chips, replaceChildren, decodeGrid, drawMap } from '/lib.js';
+// Read-only status board (observer token): the big screen or any spectator device. Sends nothing but GETs.
+import { html, render, useState, useEffect, useMemo } from '/vendor/preact-htm.js';
+import { Session, store, isToken, fmt } from '/core.js';
+import { Icon, useSession, StatusCard, MapView } from '/ui.js';
 
 const TOKEN_KEY = 'yachiyoObserver';
-let token = store.get(TOKEN_KEY), state = null, map = null, grid = null, mapRevision = null, timer = null;
 
-function show(which) {
-  $('signin').classList.toggle('hidden', which !== 'signin');
-  $('board').classList.toggle('hidden', which !== 'board');
+function Board({ session }) {
+  useSession(session);
+  const s = session.state;
+  if (!s) return html`<div class="splash"><div class="spinner"></div><p>正在连接小车…</p></div>`;
+  return html`
+    <header class="topbar">
+      <div class="logo small"><${Icon} name="bot" size=${20} /></div>
+      <b>八千代 · 状态</b><span class=${`badge ${s.mode === 'network-simulation' ? 'sim' : 'real'}`}>${s.mode === 'network-simulation' ? '仿真' : '实车'}</span>
+      <span class="grow"></span>
+      <span class=${`link ${session.online ? 'on' : 'off'}`}><${Icon} name=${session.online ? 'wifi' : 'wifi-off'} size=${18} /></span>
+    </header>
+    <main class="board-grid">
+      <div class="stack">
+        <${StatusCard} s=${s} big />
+        ${s.pendingGoal && html`<section class="card callout"><${Icon} name="radio" /> 语音助手提议去 <b>${fmt.pt(s.pendingGoal.target)}</b>，等待车上屏或手机采纳。</section>`}
+      </div>
+      <section class="card flush"><${MapView} grid=${session.map} nav=${s.nav} pendingGoal=${s.pendingGoal?.target} tall /></section>
+    </main>`;
 }
 
-$('token-go').addEventListener('click', () => {
-  const value = $('token').value.trim(); $('token').value = '';
-  if (!isToken(value)) { $('msg').textContent = '令牌格式不对（应为 64 位十六进制）'; return; }
-  token = value; store.set(TOKEN_KEY, token); begin();
-});
-
-function render() {
-  if (!state) return;
-  const nav = state.nav;
-  $('mode').textContent = state.mode === 'network-simulation' ? '仿真' : '实车';
-  $('owner').textContent = state.lease ? `控制者：${state.lease.owner}` : '无人控制';
-  $('state').textContent = stateLabel(nav.state); $('state').className = `state ${stateTone(nav.state)}`;
-  $('reason').textContent = nav.reason ?? '';
-  replaceChildren($('chips'), chips(nav));
-  $('m-speed').textContent = nav.command ? nav.command.linear.toFixed(2) : '—';
-  $('m-turn').textContent = nav.command ? nav.command.angular.toFixed(2) : '—';
-  $('m-limit').textContent = state.speed ? state.speed.limitMps.toFixed(2) : '—';
-  const goal = state.pendingGoal;
-  $('goal').classList.toggle('hidden', !goal);
-  if (goal) $('goal-at').textContent = fmt.point(goal.target);
-  $('target').textContent = nav.target ? `目标 ${fmt.point(nav.target)}` : '未选目标';
-  drawMap($('map'), map, grid, nav, goal?.target);
+function App() {
+  const [token, setToken] = useState(store.get(TOKEN_KEY));
+  const [input, setInput] = useState(''), [err, setErr] = useState('');
+  const session = useMemo(() => token && new Session(token, {
+    onSignedOut: () => { store.set(TOKEN_KEY, null); setToken(null); setErr('令牌无效'); },
+  }), [token]);
+  useEffect(() => { if (!session) return undefined; session.start(500); return () => session.stopPolling(); }, [session]);
+  if (session) return html`<${Board} session=${session} />`;
+  const go = (e) => {
+    e.preventDefault();
+    const v = input.trim(); setInput('');
+    if (!isToken(v)) return setErr('令牌格式不对（应为 64 位十六进制）');
+    store.set(TOKEN_KEY, v); setToken(v);
+  };
+  return html`
+    <main class="signin">
+      <div class="brand-hero"><div class="logo"><${Icon} name="monitor" size=${34} /></div><h1>只读状态屏</h1><p class="muted">这个页面不能控制小车</p></div>
+      <form class="card stack" onSubmit=${go}>
+        <label>只读令牌（observer）<input type="password" autocomplete="off" placeholder="64 位十六进制" value=${input} onInput=${(e) => setInput(e.target.value)} /></label>
+        <button class="primary big" type="submit">进入</button>
+      </form>
+      ${err && html`<p class="error-text" role="alert"><${Icon} name="circle-alert" size=${16} />${err}</p>`}
+    </main>`;
 }
 
-async function poll() {
-  try {
-    state = await api('/api/state', { token });
-    if (state.nav.mapRevision !== mapRevision) { map = await api('/api/map', { token }); mapRevision = map.revision; grid = decodeGrid(map); }
-    $('link').classList.remove('off');
-    render();
-  } catch (e) {
-    $('link').classList.add('off');
-    if (e.status === 401 || e.status === 403) {
-      clearInterval(timer); token = null; store.set(TOKEN_KEY, null); show('signin'); $('msg').textContent = '令牌无效';
-    } else {
-      $('reason').textContent = e.message;
-    }
-  }
-}
-function begin() { show('board'); clearInterval(timer); poll(); timer = setInterval(poll, 500); }
-
-matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => { grid = decodeGrid(map); render(); });
-window.addEventListener('resize', render);
-if (token) begin(); else show('signin');
+render(html`<${App} />`, document.getElementById('app'));

@@ -1,4 +1,5 @@
 from glob import glob
+import os
 
 from setuptools import setup
 
@@ -9,7 +10,8 @@ setup(
     packages=[package_name],
     data_files=[("share/ament_index/resource_index/packages", ["resource/" + package_name]),
                 ("share/" + package_name, ["package.xml"]),
-                ("share/" + package_name + "/web", glob("web/*"))],
+                ("share/" + package_name + "/web", [f for f in glob("web/*") if os.path.isfile(f)]),
+                ("share/" + package_name + "/web/vendor", glob("web/vendor/*"))],
     install_requires=["setuptools"],
     zip_safe=True,
     description="Operator gateway (leases, pairing, phone pages) for the Nav2 stack",
