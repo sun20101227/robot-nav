@@ -1,0 +1,18 @@
+[Unit]
+Description=Yachiyo voice assistant (Open-LLM-VTuber + fallback_llm + robot-navigation MCP on :12393)
+After=network-online.target yachiyo-robot.service ollama.service
+Wants=network-online.target
+
+[Service]
+Type=exec
+User=robot
+WorkingDirectory=/home/robot/Open-LLM-VTuber
+# DEEPSEEK_API_KEY (optional) lives here, root-readable only; without it the local model answers.
+EnvironmentFile=-/etc/yachiyo/voice.env
+ExecStart=/home/robot/Open-LLM-VTuber/.venv/bin/python run_server.py
+Restart=on-failure
+RestartSec=5
+Nice=5
+
+[Install]
+WantedBy=multi-user.target

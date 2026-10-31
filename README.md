@@ -16,6 +16,7 @@ DJI RoboMaster EP 底盘 + 香橙派 5 Plus（Debian 12，ROS 2 Jazzy 在 Docker
 | `ros2/tools` | 验收脚本：`sim_acceptance.py`、`operator_acceptance.py`、`base_acceptance.py`、`gateway_sim_acceptance.py`；实车检查：`ep_bench.py` |
 | `ros2/third_party/robomaster-sdk` | 官方 RoboMaster SDK（aarch64 修补） |
 | `tools/nav_mcp.py`、`nav_client.py` | 语音助手的 MCP 工具（查询 / 提议目标 / 锁停） |
+| `voice/` | 语音助手：VTuber 补丁（多级模型自动降级、停车快速通道）、人设、配置生成、板上安装脚本与测试，见 [voice/README.md](voice/README.md) |
 | `docs/` | 当前方案、操作卡、部署说明、验证记录；PDF 为历次方案存档 |
 
 ## 快速开始

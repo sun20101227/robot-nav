@@ -1,5 +1,19 @@
 # 本轮验证记录
 
+## 2026-10-31 语音助手（不调用付费模型、不下载模型）
+
+- VTuber 补丁（`voice/vtuber-robot-nav.patch`，基于上游 `992309c`）：在上游干净的检出上能直接应用，共改 9 个文件。
+  - `tests/test_fallback_llm.py` 18 项通过：降级、休息与恢复、首字超时、没有密钥时跳过、全部失败、中途断开、停车快速通道、`ToolManager.disable()`、提示词模式下工具参数为对象 / 空对象 / 字符串。
+- 两份默认配置模板（中文、英文）加入 `fallback_llm`，都能通过 VTuber 自己的 `validate_config`。
+- `voice/test_make_vtuber_conf.py` 3 项：生成的配置通过校验；只启用 robot-navigation；保留其他 MCP 条目；不读取令牌。
+- `voice/test_voice_e2e.py` 12/12。用的是真实 `BasicMemoryAgent` + `fallback_llm`：
+  - 无密钥的云端一级被跳过，不通的一级被跳过并进入休息，假的本地模型回答；
+  - 问状态会调用查询；“去 1.0 0.5”在仿真网关上生成待采纳的提议，车保持锁停；
+  - “快停车”在调用任何模型之前就锁停，网关显示由助手锁停；
+  - 全部模型不通时用中文说明；喊“停下”照样锁停并说明是软件锁停。
+- `install_voice.sh` 语法检查与暂存安装（`--root`）通过，环境文件权限为 600；服务单元已校验（只差暂存环境里还不存在的 venv Python）。
+- 未做：真实 DeepSeek 与本地 `qwen2.5` 的实测、车上麦克风。
+
 ## 2026-10-31 网页重做（第三方库）
 
 - 库：Preact + htm 3.1.1（单文件版）、Leaflet 1.9.4、nipplejs 0.10.2、Notyf 3.10.0、Lucide 图标 1.50.0。复制到 `web/vendor/`，许可证见 `vendor/LICENSES.md`；均无 `eval` / `new Function`，在网关 CSP（只允许本站脚本）下运行，控制台无报错。
