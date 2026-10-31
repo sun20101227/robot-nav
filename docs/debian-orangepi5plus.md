@@ -130,9 +130,11 @@ docker logs -f yachiyo-robot
 - 服务重启、容器重建、EP 断链恢复都不会自动续跑，网关回到 LOCKED。
 - 停止：`sudo systemctl stop yachiyo-robot`（`yachiyo-bag` 会随 `PartOf` 停止）。
 
-### 5.1 车载大屏（可选）
+### 5.1 车载大屏
 
-导航页面本身是普通网页，**不需要安装 APK**。Debian 桌面版可这样全屏显示只读大屏：
+**默认显示八千代交流舞台**（2026-10-31 起）。舞台的安装脚本 `delivery/orangepi/install.sh`（在舞台目录里，说明见它的 `docs/08-香橙派部署.md`）会装好开机自启的全屏 kiosk。舞台页头有“小车”状态、“锁停小车”和“遥控台”按钮；点“遥控台”就打开 `http://127.0.0.1:8766/`，在那里采纳目标、清锁、按“车上启动”。遥控台的页头（登录页在底部）有“回到八千代”按钮。两边都必须用 `127.0.0.1` 打开，不能用 `localhost`：网关拒绝跨站请求。
+
+没装舞台时，导航页面本身是普通网页，**不需要安装 APK**。Debian 桌面版可这样全屏显示只读大屏：
 
 ```bash
 sudo apt-get install -y chromium

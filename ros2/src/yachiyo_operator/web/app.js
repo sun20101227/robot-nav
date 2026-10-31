@@ -84,6 +84,7 @@ function SignIn({ onToken }) {
           <button class="primary big" type="submit">进入</button>
         </form>`}
       ${err && html`<p class="error-text" role="alert"><${Icon} name="circle-alert" size=${16} />${err}</p>`}
+      ${stageUrl && html`<button type="button" class="ghost" onClick=${() => { location.href = stageUrl; }}><${Icon} name="monitor" size=${16} />回到八千代</button>`}
     </main>`;
 }
 
@@ -384,6 +385,22 @@ function useWakeLock(on) {
   }, [on]);
 }
 
+// The on-board screen normally shows the voice stage (a separate app on this board); it opens this page with
+// #stage=<its URL>. Only a loopback http(s) origin is accepted, so the link cannot send anyone to another site.
+const stageUrl = (() => {
+  const loopback = (value) => {
+    try {
+      const u = new URL(value);
+      return /^https?:$/.test(u.protocol) && ['127.0.0.1', 'localhost', '[::1]'].includes(u.hostname) ? `${u.origin}/` : null;
+    } catch { return null; }
+  };
+  const m = /^#stage=(.+)$/.exec(location.hash);
+  let url = m ? loopback(decodeURIComponent(m[1])) : null;
+  try { if (url) sessionStorage.setItem('stageUrl', url); else url = loopback(sessionStorage.getItem('stageUrl') || ''); } catch { /* private mode */ }
+  if (m) history.replaceState(null, '', location.pathname + location.search);
+  return url;
+})();
+
 function Console({ session, onSignOut }) {
   useSession(session);
   const [tab, setTab] = useState('nav');
@@ -418,6 +435,8 @@ function Console({ session, onSignOut }) {
       <div class="logo small"><${Icon} name="bot" size=${20} /></div>
       <b>八千代</b><span class=${`badge ${s.mode === 'network-simulation' ? 'sim' : 'real'}`}>${s.mode === 'network-simulation' ? '仿真' : '实车'}</span>
       <span class="grow"></span>
+      ${stageUrl && html`<button type="button" class="ghost small" title="回到八千代舞台（会先交还控制）"
+        onClick=${async () => { if (mine) await session.release().catch(() => {}); location.href = stageUrl; }}><${Icon} name="monitor" size=${16} />八千代</button>`}
       ${mine && html`<button type="button" class="ghost small" onClick=${() => session.release()}><${Icon} name="hand" size=${16} />交还控制</button>`}
       <span class=${`link ${session.online ? 'on' : 'off'}`} title=${session.online ? '已连接' : '连接中断'}><${Icon} name=${session.online ? 'wifi' : 'wifi-off'} size=${18} /></span>
     </header>
