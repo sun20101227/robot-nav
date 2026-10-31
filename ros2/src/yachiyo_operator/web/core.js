@@ -59,6 +59,8 @@ export class Session {
   constructor(token, { onSignedOut, onError } = {}) {
     this.token = token;
     this.state = null; this.map = null; this.online = false;
+    this.lastOk = 0;                 // Date.now() of the last successful poll (connection banner)
+    this.history = [];               // recent telemetry for the trend chart: {t, v, w, lim, clr}
     this.lease = null; this.seq = 0; this.queue = Promise.resolve(); this.beat = null; this.poller = null;
     this.driving = false;
     this.listeners = new Set();
@@ -88,7 +90,8 @@ export class Session {
   async poll() {
     try {
       const s = await api('/api/state', { token: this.token });
-      this.state = s; this.online = true;
+      this.state = s; this.online = true; this.lastOk = Date.now();
+      this.record(s);
       if (this.lease && !s.lease?.yours) this.dropLease();
       if (!this.map || this.map.revision !== s.nav.mapRevision) this.map = await api('/api/map', { token: this.token });
     } catch (e) {
@@ -97,6 +100,16 @@ export class Session {
     }
     this.emit();
   }
+
+  record(s) {
+    const n = s.nav;
+    this.history.push({ t: Date.now() / 1000, v: n.command?.linear ?? 0, w: n.command?.angular ?? 0,
+      lim: s.speed?.limitMps ?? null, clr: n.minClearanceM ?? null });
+    const cut = Date.now() / 1000 - 180;                     // keep three minutes
+    while (this.history.length && this.history[0].t < cut) this.history.shift();
+  }
+
+  logs() { return api('/api/logs', { token: this.token }); }
 
   /** One command under the lease, in order. Errors are reported and rethrown; motion is never retried. */
   send(action, args = []) {

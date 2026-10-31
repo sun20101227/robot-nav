@@ -22,7 +22,7 @@ MAX_BODY = 262_144
 STATIC_FILES = {"/": "index.html", "/index.html": "index.html", "/display.html": "display.html", "/style.css": "style.css",
                 **{f"/{n}": n for n in ("app.js", "display.js", "core.js", "ui.js", "map.js", "icons.js")},
                 **{f"/vendor/{n}": f"vendor/{n}" for n in ("preact-htm.js", "leaflet.js", "leaflet.css", "nipplejs.js",
-                                                          "notyf.js", "notyf.css")}}
+                                                          "notyf.js", "notyf.css", "uplot.js", "uplot.css")}}
 CSP = ("default-src 'self'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self' data:; "
        "object-src 'none'; frame-ancestors 'none'; base-uri 'none'")
 BEARER = re.compile(r"^Bearer ([a-f0-9]{64})$")

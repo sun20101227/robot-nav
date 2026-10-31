@@ -3,7 +3,12 @@
 import { html, render, useState, useEffect, useRef, useMemo } from '/vendor/preact-htm.js';
 import { Notyf } from '/vendor/notyf.js';
 import { Session, api, store, isToken, fmt } from '/core.js';
-import { Icon, useSession, StatusCard, MapView } from '/ui.js';
+import { Icon, useSession, useTicker, StatusStrip, ConnectionBanner, TrendChart, MapView } from '/ui.js';
+
+// Chrome refuses (and logs) vibrate() before the first tap, e.g. a keyboard lock-stop on the on-board screen.
+const buzz = (pattern) => {
+  try { if (navigator.userActivation?.hasBeenActive !== false) navigator.vibrate?.(pattern); } catch { /* not supported */ }
+};
 
 const TOKEN_KEY = 'yachiyoToken';
 const PRESETS = [0.10, 0.20, 0.30, 0.50, 1.00, 2.00, 3.50];
@@ -102,7 +107,7 @@ function NextStep({ session, setTab }) {
   } else if (mcu === 'ARMED') {
     step = 3; title = '在车上屏按启动';
     hint = controller ? '确认现场安全后按下“车上启动”；按下前小车不会动。' : '请到车上屏按“车上启动”；手机不能启动。';
-    if (controller) actions = [btn('车上启动', 'play', () => session.act('pressStart'), 'go big')];
+    if (controller) actions = [btn('车上启动', 'play', () => { buzz(80); session.act('pressStart'); }, 'go big')];
   } else {
     step = 4; title = nav.state === 'NAVIGATING' ? '导航中' : nav.state === 'ARRIVED' ? '已到达目标' : '运行中';
     hint = nav.state === 'NAVIGATING' ? '可随时暂停或锁停。' : '按住摇杆驾驶，或在地图上选新目标后滑动。';
@@ -110,12 +115,17 @@ function NextStep({ session, setTab }) {
   }
   return html`
     <section class="card next">
-      <ol class="stepper">${STEPS.map((label, i) => html`
-        <li class=${i < step ? 'done' : i === step ? 'now' : ''}><span>${i < step ? html`<${Icon} name="check" size=${14} />` : i + 1}</span>${label}</li>`)}
-      </ol>
-      <h2>${title}</h2>
-      <p class="muted small">${hint}</p>
-      ${actions.length > 0 && html`<div class="row">${actions}</div>`}
+      <div class="steps" role="progressbar" aria-valuemin="1" aria-valuemax="5" aria-valuenow=${step + 1} aria-label="启动步骤">
+        ${STEPS.map((label, i) => html`<span class=${i < step ? 'done' : i === step ? 'now' : ''} title=${label}></span>`)}
+      </div>
+      <div class="next-body">
+        <div class="grow">
+          <p class="next-kicker">第 ${step + 1}/5 步 · ${STEPS[step]}</p>
+          <h2>${title}</h2>
+          <p class="muted small">${hint}</p>
+        </div>
+      </div>
+      ${actions.length > 0 && html`<div class="row next-actions">${actions}</div>`}
     </section>`;
 }
 
@@ -169,8 +179,9 @@ function NavPanel({ session }) {
 }
 
 // ---------- manual drive tab ----------
-function DrivePanel({ session }) {
-  const zone = useRef(null), canRef = useRef(false);
+function DrivePanel({ session, active }) {
+  const zone = useRef(null), canRef = useRef(false), activeRef = useRef(active);
+  activeRef.current = active;
   const s = session.state, nav = s.nav, speed = s.speed, mine = session.holding;
   const canDrive = mine && Boolean(nav.manual);
   canRef.current = canDrive;
@@ -197,7 +208,38 @@ function DrivePanel({ session }) {
       setLive({ vx: cmd.vx, w: cmd.w });
     });
     mgr.on('end', () => { if (timer) { halt(); push(); } });   // explicit zero: do not wait for the 0.3 s timeout
-    return () => { const active = Boolean(timer); halt(); if (active) push(); mgr.destroy(); };
+
+    // Keyboard (on-board screen / PC): hold arrows or WASD; releasing every key sends an explicit zero.
+    const KEYS = { ArrowUp: [1, 0], KeyW: [1, 0], ArrowDown: [-1, 0], KeyS: [-1, 0],
+                   ArrowLeft: [0, 1], KeyA: [0, 1], ArrowRight: [0, -1], KeyD: [0, -1] };
+    const held = new Set();
+    const typing = (e) => /^(INPUT|TEXTAREA|SELECT)$/.test(e.target?.tagName) || document.querySelector('dialog[open]');
+    const fromKeys = () => {
+      const sp = session.state.speed;
+      let f = 0, t = 0;
+      held.forEach((k) => { f += KEYS[k][0]; t += KEYS[k][1]; });
+      cmd.vx = round2(Math.sign(f) * sp.limitMps); cmd.w = round2(Math.sign(t) * sp.teleopRadps);
+      setLive({ vx: cmd.vx, w: cmd.w });
+    };
+    const down = (e) => {
+      if (!KEYS[e.code] || !activeRef.current || typing(e)) return;
+      e.preventDefault();
+      if (e.repeat || held.has(e.code)) return;
+      if (!canRef.current) { toast.error(session.holding ? '先“进入手动遥控”，再在车上屏按启动' : '请先申请控制'); return; }
+      held.add(e.code); fromKeys();
+      if (!timer) { session.driving = true; push(); timer = setInterval(push, 100); }
+    };
+    const up = (e) => {
+      if (!held.delete(e.code)) return;
+      if (held.size) { fromKeys(); return; }
+      if (timer) { halt(); push(); }
+    };
+    const blur = () => { if (held.size) { held.clear(); if (timer) { halt(); push(); } } };
+    window.addEventListener('keydown', down); window.addEventListener('keyup', up); window.addEventListener('blur', blur);
+    return () => {
+      window.removeEventListener('keydown', down); window.removeEventListener('keyup', up); window.removeEventListener('blur', blur);
+      const wasActive = Boolean(timer); halt(); if (wasActive) push(); mgr.destroy();
+    };
   }, [session]);
   return html`
     <section class="card stack">
@@ -213,8 +255,12 @@ function DrivePanel({ session }) {
           <p>${!mine ? '请先申请控制' : nav.mcuState === 'IDLE' ? '点下面“进入手动遥控”，再在车上屏按启动' : nav.mcuState === 'ARMED' ? '已布防：在车上屏按“车上启动”' : nav.mcuState === 'LOCKED' ? '先人工清锁' : '导航中：先暂停再手动'}</p>
         </div>`}
       </div>
-      <p class="muted small center">推满 = ${fmt.mps(speed.limitMps)}，转向 ${speed.teleopRadps.toFixed(2)} rad/s · 只前后和转向，不横移 · 松手即停</p>
+      <p class="muted small center">推满 = ${fmt.mps(speed.limitMps)}，转向 ${speed.teleopRadps.toFixed(2)} rad/s · 只前后和转向，不横移 · 松手即停 · 键盘：方向键或 WASD</p>
       <button type="button" disabled=${!mine || nav.mcuState !== 'IDLE'} onClick=${() => session.act('startManual')}><${Icon} name="gamepad-2" />进入手动遥控</button>
+    </section>
+    <section class="card stack">
+      <h2><${Icon} name="gauge" size=${18} /> 最近 60 秒</h2>
+      <${TrendChart} session=${session} />
     </section>`;
 }
 
@@ -254,8 +300,41 @@ function SpeedPanel({ session }) {
     </section>`;
 }
 
+// ---------- event log ----------
+const LOG_ICON = { lease: 'hand', speed: 'gauge', 'goal-proposed': 'radio', navigate: 'navigation', 'mcu-lock': 'lock',
+                   pairing: 'smartphone', stop: 'octagon-x', 'lease-expired': 'wifi-off', control: 'check' };
+// "control" events carry the gateway's action name.
+const ACTION_TEXT = { clearFaults: '人工清锁', startManual: '进入手动遥控', pressStart: '车上启动', start: '滑动启动',
+  plan: '规划路线', pause: '暂停（取消导航）', release: '交还控制', stop: '页面锁停', selectTarget: '选择目标',
+  acceptGoal: '采纳语音助手的提议', openPairing: '开放手机配对', approvePairing: '允许手机配对', denyPairing: '拒绝手机配对',
+  revokeDevice: '撤销已配对设备', setSpeed: '调整速度上限' };
+const logText = (e) => (e.type === 'control' ? ACTION_TEXT[e.message] || e.message : e.message);
+function EventLog({ session, active }) {
+  const [log, setLog] = useState(null);
+  useTicker(5000);
+  useEffect(() => {
+    if (!active) return undefined;
+    const load = () => session.logs().then(setLog, () => {});
+    load();
+    const id = setInterval(load, 3000);
+    return () => clearInterval(id);
+  }, [active, session]);
+  const ago = (ms) => {
+    const s = Math.max(0, (log.nowMs - ms) / 1000);
+    return s < 60 ? `${s.toFixed(0)} 秒前` : s < 3600 ? `${(s / 60).toFixed(0)} 分钟前` : `${(s / 3600).toFixed(1)} 小时前`;
+  };
+  return html`
+    <section class="card stack">
+      <h2><${Icon} name="scan" size=${18} /> 事件日志</h2>
+      ${!log ? html`<p class="muted small">加载中…</p>` : log.logs.length === 0 ? html`<p class="muted small">暂无事件</p>` : html`
+        <ol class="log">${[...log.logs].reverse().slice(0, 40).map((e) => html`
+          <li><span class="log-icon"><${Icon} name=${LOG_ICON[e.type] || 'circle-alert'} size=${16} /></span>
+            <span class="grow">${logText(e)}</span><span class="muted small nowrap">${ago(e.atMs)}</span></li>`)}</ol>`}
+    </section>`;
+}
+
 // ---------- settings tab ----------
-function ToolsPanel({ session, onSignOut }) {
+function ToolsPanel({ session, onSignOut, active }) {
   const s = session.state, mine = session.holding, controller = session.role === 'controller';
   const pairing = s.pairing;
   return html`
@@ -283,11 +362,27 @@ function ToolsPanel({ session, onSignOut }) {
       <h2><${Icon} name="settings" size=${18} /> 本机</h2>
       <p class="muted small">身份：${controller ? '车上屏（可启动、可配对）' : '手机（不能启动）'} · ${s.mode === 'network-simulation' ? '仿真' : '实车'}</p>
       <button type="button" onClick=${onSignOut}><${Icon} name="log-out" />退出本机登录</button>
-    </section>`;
+      <p class="muted small">车上屏 / 电脑快捷键：Esc 或空格 = 锁停；手动页按住方向键或 WASD 驾驶。</p>
+    </section>
+    <${EventLog} session=${session} active=${active} />`;
 }
 
 // ---------- shell ----------
-const TABS = [['nav', '导航', 'navigation'], ['drive', '手动', 'gamepad-2'], ['speed', '速度', 'gauge'], ['tools', '设置', 'settings']];
+const TABS_LEFT = [['nav', '导航', 'navigation'], ['drive', '手动', 'gamepad-2']];
+const TABS_RIGHT = [['speed', '速度', 'gauge'], ['tools', '设置', 'settings']];
+
+/** Keep the screen on while this device holds control (the browser only allows it on https / localhost). */
+function useWakeLock(on) {
+  useEffect(() => {
+    if (!on || !navigator.wakeLock) return undefined;
+    let lock = null, alive = true;
+    const take = () => navigator.wakeLock.request('screen').then((l) => { if (alive) lock = l; else l.release(); }, () => {});
+    take();
+    const again = () => { if (!document.hidden) take(); };
+    document.addEventListener('visibilitychange', again);
+    return () => { alive = false; document.removeEventListener('visibilitychange', again); lock?.release().catch(() => {}); };
+  }, [on]);
+}
 
 function Console({ session, onSignOut }) {
   useSession(session);
@@ -295,10 +390,29 @@ function Console({ session, onSignOut }) {
   const s = session.state;
   if (!s) return html`<div class="splash"><div class="spinner"></div><p>正在连接小车…</p></div>`;
   const mine = session.holding;
+  useWakeLock(mine);
   const stop = async () => {
+    buzz([60, 40, 60]);
     try { await session.lockStop(); toast.success('已锁停（软件锁停，不是实体急停）'); }
     catch (e) { toast.error(`锁停请求失败：${e.message}。请关闭 EP 电源！`); }
   };
+  const stopRef = useRef(stop);
+  stopRef.current = stop;
+  useEffect(() => {
+    // Esc or Space anywhere (except while typing or in a dialog): lock-stop. For the on-board screen and PCs.
+    const key = (e) => {
+      if ((e.code !== 'Escape' && e.code !== 'Space') || e.repeat) return;
+      if (e.code === 'Space' && /^(INPUT|TEXTAREA|SELECT|BUTTON)$/.test(e.target?.tagName)) return;
+      if (document.querySelector('dialog[open]')) return;
+      e.preventDefault();
+      stopRef.current();
+    };
+    window.addEventListener('keydown', key);
+    return () => window.removeEventListener('keydown', key);
+  }, []);
+  const tabBtn = ([id, label, icon]) => html`
+    <button type="button" class=${tab === id ? 'on' : ''} onClick=${() => setTab(id)} aria-current=${tab === id ? 'page' : null}>
+      <${Icon} name=${icon} size=${22} /><span>${label}</span></button>`;
   return html`
     <header class="topbar">
       <div class="logo small"><${Icon} name="bot" size=${20} /></div>
@@ -307,18 +421,20 @@ function Console({ session, onSignOut }) {
       ${mine && html`<button type="button" class="ghost small" onClick=${() => session.release()}><${Icon} name="hand" size=${16} />交还控制</button>`}
       <span class=${`link ${session.online ? 'on' : 'off'}`} title=${session.online ? '已连接' : '连接中断'}><${Icon} name=${session.online ? 'wifi' : 'wifi-off'} size=${18} /></span>
     </header>
+    <${ConnectionBanner} session=${session} />
+    <${StatusStrip} s=${s} />
     <main class="content">
-      <${StatusCard} s=${s} />
       <${NextStep} session=${session} setTab=${setTab} />
-      <div hidden=${tab !== 'nav'}><${NavPanel} session=${session} /></div>
-      <div hidden=${tab !== 'drive'}><${DrivePanel} session=${session} /></div>
-      <div hidden=${tab !== 'speed'}><${SpeedPanel} session=${session} /></div>
-      <div hidden=${tab !== 'tools'}><${ToolsPanel} session=${session} onSignOut=${onSignOut} /></div>
+      <div class="panel" hidden=${tab !== 'nav'}><${NavPanel} session=${session} /></div>
+      <div class="panel" hidden=${tab !== 'drive'}><${DrivePanel} session=${session} active=${tab === 'drive'} /></div>
+      <div class="panel" hidden=${tab !== 'speed'}><${SpeedPanel} session=${session} /></div>
+      <div class="panel" hidden=${tab !== 'tools'}><${ToolsPanel} session=${session} onSignOut=${onSignOut} active=${tab === 'tools'} /></div>
     </main>
-    <button type="button" class="stop-fab" onClick=${stop}><${Icon} name="octagon-x" size=${26} />锁停</button>
-    <nav class="tabbar">${TABS.map(([id, label, icon]) => html`
-      <button type="button" class=${tab === id ? 'on' : ''} onClick=${() => setTab(id)} aria-current=${tab === id ? 'page' : null}>
-        <${Icon} name=${icon} size=${22} /><span>${label}</span></button>`)}</nav>`;
+    <nav class="tabbar">
+      ${TABS_LEFT.map(tabBtn)}
+      <button type="button" class="tab-stop" onClick=${stop} aria-label="锁停（Esc）"><span><${Icon} name="octagon-x" size=${30} /></span>锁停</button>
+      ${TABS_RIGHT.map(tabBtn)}
+    </nav>`;
 }
 
 function App() {
@@ -337,4 +453,6 @@ function App() {
     <${ConfirmHost} />`;
 }
 
-render(html`<${App} />`, document.getElementById('app'));
+const root = document.getElementById('app');
+root.replaceChildren();   // drop the static splash so Preact does not adopt (and later strand) it
+render(html`<${App} />`, root);

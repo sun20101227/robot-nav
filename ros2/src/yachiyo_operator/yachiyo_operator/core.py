@@ -586,7 +586,7 @@ class Authority:
 
     def logs(self) -> dict:
         with self.lock:
-            return {"logs": list(self.events)}
+            return {"logs": list(self.events), "nowMs": self.now()}   # same clock as atMs, for "n s ago"
 
     def capabilities(self, ident: Identity) -> dict:
         ops = {"assistant": ["get_navigation_state", "propose_navigation_goal", "stop_navigation"],

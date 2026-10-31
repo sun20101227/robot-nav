@@ -41,6 +41,9 @@ export class RobotMap {
     this.envelope = L.circle([0, 0], { radius: 0.35, color: css('--muted'), weight: 1, dashArray: '4 4', fill: false, interactive: false });
     this.body = L.polygon([], { color: css('--surface'), weight: 2, fillColor: css('--accent'), fillOpacity: 1, interactive: false });
     this.nose = L.polygon([], { stroke: false, fillColor: css('--surface'), fillOpacity: 1, interactive: false });
+    // Fixed-size arrow on top of the true-size footprint: findable at any zoom (the EP is only 0.32 m long).
+    this.car = L.marker([0, 0], { icon: L.divIcon({ className: 'pin car', html: '<i></i>', iconSize: [34, 34], iconAnchor: [17, 17] }),
+      interactive: false, keyboard: false, zIndexOffset: 1000 });
     this.target = L.marker([0, 0], { icon: pin('target'), interactive: false, keyboard: false });
     this.pending = L.marker([0, 0], { icon: pin('pending'), interactive: false, keyboard: false });
     this.pick = L.marker([0, 0], { icon: pin('pick'), interactive: false, keyboard: false });
@@ -69,6 +72,9 @@ export class RobotMap {
       this.nose.setLatLngs([at(hl * 0.9, 0), at(hl * 0.25, hw * 0.55), at(hl * 0.25, -hw * 0.55)]);
       this.envelope.setLatLng(ll(pose.x, pose.y)).setRadius(robot.envelopeRadiusM);
       [this.envelope, this.body, this.nose].forEach((l) => { if (!this.map.hasLayer(l)) l.addTo(this.map); });
+      this.show(this.car, true, ll(pose.x, pose.y));
+      const arrow = this.car.getElement()?.firstElementChild;
+      if (arrow) arrow.style.transform = `rotate(${-pose.yaw}rad)`;     // screen y points down: negate the yaw
       if (this.follow) this.map.panTo(ll(pose.x, pose.y), { animate: false });
     }
     this.show(this.target, Boolean(nav?.target), nav?.target && ll(nav.target[0], nav.target[1]));

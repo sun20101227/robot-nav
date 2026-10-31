@@ -1,7 +1,7 @@
 // Read-only status board (observer token): the big screen or any spectator device. Sends nothing but GETs.
 import { html, render, useState, useEffect, useMemo } from '/vendor/preact-htm.js';
 import { Session, store, isToken, fmt } from '/core.js';
-import { Icon, useSession, StatusCard, MapView } from '/ui.js';
+import { Icon, useSession, StatusCard, MapView, TrendChart, ConnectionBanner } from '/ui.js';
 
 const TOKEN_KEY = 'yachiyoObserver';
 
@@ -16,12 +16,14 @@ function Board({ session }) {
       <span class="grow"></span>
       <span class=${`link ${session.online ? 'on' : 'off'}`}><${Icon} name=${session.online ? 'wifi' : 'wifi-off'} size=${18} /></span>
     </header>
+    <${ConnectionBanner} session=${session} />
     <main class="board-grid">
       <div class="stack">
-        <${StatusCard} s=${s} big />
+        <${StatusCard} s=${s} />
+        <section class="card stack"><h2><${Icon} name="gauge" size=${18} /> 最近 2 分钟</h2><${TrendChart} session=${session} seconds=${120} height=${200} /></section>
         ${s.pendingGoal && html`<section class="card callout"><${Icon} name="radio" /> 语音助手提议去 <b>${fmt.pt(s.pendingGoal.target)}</b>，等待车上屏或手机采纳。</section>`}
       </div>
-      <section class="card flush"><${MapView} grid=${session.map} nav=${s.nav} pendingGoal=${s.pendingGoal?.target} tall /></section>
+      <section class="card flush"><${MapView} grid=${session.map} nav=${s.nav} pendingGoal=${s.pendingGoal?.target} cls="tall" /></section>
     </main>`;
 }
 
@@ -50,4 +52,6 @@ function App() {
     </main>`;
 }
 
-render(html`<${App} />`, document.getElementById('app'));
+const root = document.getElementById('app');
+root.replaceChildren();   // drop the static splash so Preact does not adopt (and later strand) it
+render(html`<${App} />`, root);
