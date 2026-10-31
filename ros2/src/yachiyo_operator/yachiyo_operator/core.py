@@ -572,7 +572,7 @@ class Authority:
 
     def logs(self) -> dict:
         with self.lock:
-            return {"logs": list(self.events)}
+            return {"logs": list(self.events), "nowMs": self.now()}
 
     def capabilities(self, ident: Identity) -> dict:
         ops = {"assistant": ["get_navigation_state", "propose_navigation_goal", "stop_navigation"],

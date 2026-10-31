@@ -29,3 +29,7 @@ __pycache__/
 ros2/build/
 ros2/install/
 ros2/log/
+
+# Local UI screenshots / scratch scripts
+.ui-shots/
+.ui-shots-tmp.py

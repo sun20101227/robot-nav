@@ -24,8 +24,27 @@ MAX_BODY = 262_144
 PBKDF2_ROUNDS = 120_000
 SESSION_TTL_S = 4 * 3600
 LOGIN_MAX_PER_MIN = 5
-STATIC_FILES = {"/": "index.html", "/index.html": "index.html", "/display.html": "display.html",
-                "/app.js": "app.js", "/display.js": "display.js", "/common.js": "common.js", "/style.css": "style.css"}
+STATIC_FILES = {
+    "/": "index.html", "/index.html": "index.html", "/display.html": "display.html",
+    "/app.js": "app.js", "/display.js": "display.js", "/common.js": "common.js",
+    "/map.js": "map.js", "/style.css": "style.css",
+    "/theme-init.js": "theme-init.js", "/favicon.svg": "favicon.svg",
+    # Self-hosted third-party UI (no CDN; the CSP stays script/style-src 'self').
+    "/vendor/tabler.min.css": "vendor/tabler.min.css",
+    "/vendor/tabler-icons.min.css": "vendor/tabler-icons.min.css",
+    "/vendor/leaflet.css": "vendor/leaflet.css",
+    "/vendor/leaflet.esm.js": "vendor/leaflet.esm.js",
+    "/vendor/nouislider.min.css": "vendor/nouislider.min.css",
+    "/vendor/nouislider.mjs": "vendor/nouislider.mjs",
+    "/vendor/nipplejs.mjs": "vendor/nipplejs.mjs",
+    "/vendor/fonts/tabler-icons-subset.woff2": "vendor/fonts/tabler-icons-subset.woff2",
+    "/vendor/fonts/tabler-icons-filled-subset.woff2": "vendor/fonts/tabler-icons-filled-subset.woff2",
+    "/vendor/images/layers.png": "vendor/images/layers.png",
+    "/vendor/images/layers-2x.png": "vendor/images/layers-2x.png",
+    "/vendor/images/marker-icon.png": "vendor/images/marker-icon.png",
+    "/vendor/images/marker-icon-2x.png": "vendor/images/marker-icon-2x.png",
+    "/vendor/images/marker-shadow.png": "vendor/images/marker-shadow.png",
+}
 CSP = ("default-src 'self'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self' data:; "
        "object-src 'none'; frame-ancestors 'none'; base-uri 'none'")
 BEARER = re.compile(r"^Bearer ([a-f0-9]{64})$")
@@ -184,9 +203,10 @@ class Gateway:
             origin = headers.get("origin")
             if (origin is not None and origin != f"http://{host}") or headers.get("sec-fetch-site") == "cross-site":
                 return self._error(403, "不允许跨源请求")
-            if "?" in raw_path or "#" in raw_path:
+            if raw_path.startswith("/api/") and ("?" in raw_path or "#" in raw_path):
                 return self._error(400, "地址不能含查询参数")
-            path = raw_path
+            # Static assets may carry a cache-busting query (e.g. the icon font); fragments never reach us.
+            path = raw_path.split("?", 1)[0].split("#", 1)[0]
             if not path.startswith("/api/"):
                 if method != "GET":
                     return self._error(405, "方法不支持")
@@ -198,8 +218,21 @@ class Gateway:
                         data = f.read()
                 except OSError:
                     return self._error(404, "资源不存在")
-                mime = "text/css" if name.endswith(".css") else "text/javascript" if name.endswith(".js") else "text/html"
-                return 200, f"{mime}; charset=utf-8", data, "no-cache"
+                if name.endswith(".css"):
+                    mime = "text/css"
+                elif name.endswith((".js", ".mjs")):
+                    mime = "text/javascript"
+                elif name.endswith(".woff2"):
+                    mime = "font/woff2"
+                elif name.endswith(".woff"):
+                    mime = "font/woff"
+                elif name.endswith(".png"):
+                    mime = "image/png"
+                elif name.endswith(".svg"):
+                    mime = "image/svg+xml"
+                else:
+                    mime = "text/html"
+                return 200, f"{mime}; charset=utf-8" if mime.startswith(("text", "image/svg")) else mime, data, "no-cache"
             if method not in ("GET", "POST"):
                 return self._error(405, "方法不支持")
             if method == "POST" and headers.get("x-robot-request") != "1":

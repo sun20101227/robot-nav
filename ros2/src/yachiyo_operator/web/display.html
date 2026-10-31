@@ -1,27 +1,156 @@
 <!doctype html>
-<html lang="zh-CN">
+<html lang="zh-CN" data-bs-theme="light">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>八千代状态屏</title>
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="light dark">
+<meta name="theme-color" content="#f6f8fb" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#040a11" media="(prefers-color-scheme: dark)">
+<title>八千代 · 状态屏</title>
+<link rel="icon" href="/favicon.svg" type="image/svg+xml">
+<script src="/theme-init.js"></script>
+<link rel="stylesheet" href="/vendor/tabler.min.css">
+<link rel="stylesheet" href="/vendor/tabler-icons.min.css">
+<link rel="stylesheet" href="/vendor/leaflet.css">
 <link rel="stylesheet" href="/style.css">
 <script type="module" src="/display.js"></script>
 </head>
 <body class="display">
-<section id="login" class="panel hidden">
-  <h2>只读状态屏</h2>
-  <p class="muted">输入只读令牌（observer）。此页面不能控制小车。</p>
-  <div class="row"><input id="token" type="password" autocomplete="off" placeholder="64 位只读令牌" class="grow"><button id="use" class="primary" type="button">进入</button></div>
-  <p id="login-error" class="muted"></p>
-</section>
-<section id="board" class="hidden">
-  <div class="panel">
-    <div class="row"><span id="state" class="pill big">—</span><span id="mode" class="muted"></span><span class="grow"></span><span id="lease" class="muted"></span></div>
-    <div id="reason" class="reason big"></div>
-    <div id="flags" class="flags" data-gap></div>
+<a class="visually-hidden-focusable" href="#board">跳到主内容</a>
+<noscript><div class="alert alert-danger m-3">此页面需要 JavaScript 才能显示状态。</div></noscript>
+
+<div class="page">
+  <header class="navbar navbar-expand-md d-print-none sticky-top">
+    <div class="container-xl">
+      <div class="navbar-brand navbar-brand-autodark d-flex align-items-center gap-2 pe-0">
+        <span class="brand-mark" aria-hidden="true"><i class="ti ti-robot"></i></span>
+        <span class="brand-text"><span class="brand-name d-block">八千代</span><span class="brand-sub d-block">只读状态屏</span></span>
+      </div>
+      <div class="navbar-nav flex-row order-md-last align-items-center gap-2">
+        <span id="conn" class="badge rounded-pill text-bg-secondary" role="status"><i class="ti ti-circle-filled me-1" aria-hidden="true"></i><span id="conn-text">连接中</span></span>
+        <span id="mode" class="badge rounded-pill bg-body-tertiary text-body-secondary border">实车</span>
+        <button id="theme" class="btn btn-icon btn-outline-secondary icon-btn" type="button" aria-label="切换深色模式" aria-pressed="false">
+          <i class="ti ti-moon-stars icon-moon" aria-hidden="true"></i>
+          <i class="ti ti-sun icon-sun" aria-hidden="true"></i>
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <div class="page-wrapper">
+    <div class="page-header d-print-none">
+      <div class="container-xl">
+        <div class="row g-2 align-items-center">
+          <div class="col">
+            <div class="page-pretitle">只读 · observer</div>
+            <h2 class="page-title">状态屏</h2>
+          </div>
+          <div class="col-auto ms-auto text-secondary small d-print-none">不能控制小车，只用于挂在墙上或平板上查看</div>
+        </div>
+      </div>
+    </div>
+
+    <div class="page-body">
+      <div class="container-xl">
+        <section id="login" class="auth hidden">
+          <div class="row justify-content-center">
+            <div class="col-12 col-sm-10 col-md-7 col-lg-5">
+              <div class="card border-0 shadow-lg">
+                <div class="card-body p-4 p-sm-5">
+                  <div class="auth-mark" aria-hidden="true"><i class="ti ti-device-desktop"></i></div>
+                  <h2 class="auth-title mb-2">只读状态屏</h2>
+                  <p class="text-secondary mb-4">输入 64 位只读令牌（observer）。此页面不能控制小车，只用于挂在墙上或平板上查看。</p>
+                  <label for="token" class="form-label fw-semibold">只读令牌</label>
+                  <input id="token" type="password" class="form-control form-control-lg mb-3" autocomplete="off" placeholder="64 位十六进制令牌" enterkeyhint="go">
+                  <button id="use" class="btn btn-primary btn-lg w-100" type="button">进入状态屏</button>
+                  <p id="login-error" class="field-msg mt-2 mb-0" role="alert"></p>
+                </div>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <main id="board" class="hidden">
+          <section class="card board-hero mb-4" aria-label="当前状态">
+            <div class="card-body p-3 p-lg-4 d-flex flex-wrap align-items-start justify-content-between gap-4">
+              <div class="hero-main min-w-0">
+                <span id="state" class="badge rounded-pill fs-4 px-3 py-2 mb-3" role="status" aria-live="polite">—</span>
+                <p id="reason" class="hero-reason mb-2" role="status" aria-live="polite"></p>
+                <div id="flags" class="d-flex flex-wrap gap-2"></div>
+              </div>
+              <div class="hero-meta text-end">
+                <div id="clock" class="hero-clock font-monospace">--:--:--</div>
+                <div id="lease" class="small text-secondary mt-1">无人控制</div>
+                <div id="updated" class="small text-secondary mt-1">数据更新：—</div>
+              </div>
+            </div>
+          </section>
+
+          <div class="row g-4 align-items-start">
+            <div class="col-12 col-xl-8">
+              <section class="card board-map" aria-label="地图">
+                <div class="card-header">
+                  <h3 class="card-title">地图</h3>
+                  <div class="card-options">
+                    <span id="map-source" class="badge rounded-pill bg-secondary-subtle text-secondary-emphasis">地图未就绪</span>
+                  </div>
+                </div>
+                <div class="card-body p-2 p-lg-3">
+                  <div class="map-wrap">
+                    <div id="map" class="map-container board-map-container" aria-label="实时地图"></div>
+                    <div id="map-empty" class="map-empty" role="status"><i class="ti ti-map" aria-hidden="true"></i><strong>地图未就绪</strong><span>Nav2 未运行，或尚未收到 map / costmap</span></div>
+                    <div id="map-stale" class="map-stale hidden" role="status">连接中断 · 显示最后一次数据</div>
+                  </div>
+                  <div class="d-flex flex-wrap gap-3 small text-secondary mt-2" aria-hidden="true">
+                    <span><i class="swatch swatch-wall"></i>障碍</span>
+                    <span><i class="swatch swatch-inflate"></i>膨胀区</span>
+                    <span><i class="swatch swatch-free"></i>可通行</span>
+                    <span><i class="swatch swatch-unknown"></i>未知</span>
+                    <span><i class="swatch swatch-robot"></i>小车</span>
+                    <span><i class="swatch swatch-target"></i>目标</span>
+                    <span>1 m 网格 · 虚线圆 = 外廓半径</span>
+                  </div>
+                </div>
+              </section>
+            </div>
+
+            <div class="col-12 col-xl-4">
+              <div class="board-side d-grid gap-3">
+                <section class="card board-stat">
+                  <div class="card-body p-3 p-lg-4">
+                    <span class="stat-label small text-secondary d-block"><i class="ti ti-gauge" aria-hidden="true"></i>速度</span>
+                    <b id="speed" class="stat-value d-block">—</b>
+                  </div>
+                </section>
+                <section class="card board-stat">
+                  <div class="card-body p-3 p-lg-4">
+                    <span class="stat-label small text-secondary d-block"><i class="ti ti-battery-2" aria-hidden="true"></i>电量</span>
+                    <b id="bat" class="stat-value d-block">—</b>
+                    <div class="progress battery-progress mt-2" role="progressbar" aria-label="电量" aria-valuemin="0" aria-valuemax="100">
+                      <div id="bat-fill" class="progress-bar bg-success"></div>
+                    </div>
+                  </div>
+                </section>
+                <section class="card board-stat">
+                  <div class="card-body p-3 p-lg-4">
+                    <span class="stat-label small text-secondary d-block"><i class="ti ti-current-location" aria-hidden="true"></i>位置 · 朝向</span>
+                    <b id="pose" class="stat-value d-block">—</b>
+                    <b id="yaw" class="stat-value d-block">—</b>
+                  </div>
+                </section>
+                <section class="card board-stat">
+                  <div class="card-body p-3 p-lg-4">
+                    <span class="stat-label small text-secondary d-block"><i class="ti ti-target-arrow" aria-hidden="true"></i>目标</span>
+                    <b id="goal" class="stat-value d-block">—</b>
+                  </div>
+                </section>
+              </div>
+            </div>
+          </div>
+        </main>
+      </div>
+    </div>
   </div>
-  <div class="panel"><canvas id="map" width="900" height="700" aria-label="地图"></canvas></div>
-  <div class="panel row"><span class="grow" id="speed"></span><span id="goal" class="muted"></span></div>
-</section>
+</div>
 </body>
 </html>

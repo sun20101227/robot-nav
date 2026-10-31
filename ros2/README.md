@@ -39,6 +39,7 @@ journalctl -u yachiyo-robot -f
   - `RM_IP=`（可选，`sta` 模式固定 EP IP，跳过 UDP 45678 广播发现）
 - 串口别名只剩 `/dev/ld19`；EP 是 RNDIS 网卡（`usb0`，`192.168.42.x`），不是串口。
 - 2026-10-27 已在实体香橙派上跑通旧的串口链路（14/14）；EP 实机链路待接车验证。
+- 服务每次重启都会重建容器：**已有文件**通过 `/ws/src` 挂载生效，重启即可；**新增/删除文件**（例如 `web/vendor`）必须重建镜像。`ros2/tools/deploy_ui.sh` 会同步源码、重建镜像并重启。
 
 ## 电脑上的仿真（WSL2 发行版 `robotnav-ros`）
 
@@ -59,6 +60,19 @@ python3 tools/operator_acceptance.py
 仿真里的启动替代：`cmd_vel_unstamp` 以 `emulate_mcu:=true` 扮演底盘，服务/诊断前缀都是 `base`，`/api/sim {"name":"pressStart"}` 代替车上屏启动。
 
 验收脚本检查：传感器话题（含 /scan）、遥控开动、松手停车、锁停优先、无锁停心跳即停车、Nav2 到达目标、碰撞监控在方块前停车、实际外廓速度 ≤ 0.10 m/s。2026-10-18：8/8 通过；`operator_acceptance.py` 2026-10-26：20/20 通过。
+
+## 网页预览（无需 ROS）
+
+只改页面、没有 ROS/EP 时，用假后端把真实网关代码跑起来：
+
+```bash
+python ros2/tools/ui_preview.py
+# 打开 http://127.0.0.1:8899/ ，密码 demo1234
+```
+
+它只监听回环地址，使用假底盘（状态机、租约、地图、导航动画齐全），不连接任何硬件。页面仍是 `yachiyo_operator/web` 的同一套文件，和车上完全一致；可在此验收登录、清锁/布防/车上启动、摇杆、选目标、深浅色和手机布局。`ros2/src/yachiyo_operator/test/test_web_assets.py` 会检查 ID 引用、静态资源白名单和 CSP 内联禁令。
+
+页面组件是第三方栈：Tabler 1.0.0（后台模板，Bootstrap 5 基线）、Tabler Icons 3.50（图标，按用到的字形做了字体子集）、Leaflet 1.9（地图/缩放）、nipplejs 1.0（虚拟摇杆）、noUiSlider 15.8（滑动启动），全部自托管在 `ros2/src/yachiyo_operator/web/vendor`，许可证见 `vendor/THIRD-PARTY.md`。网关 CSP 仍是 `script-src 'self'; style-src 'self'`，运行时不连 CDN。控制租约、手机配对、车上物理启动和锁停链路仍是项目自己的安全逻辑，不由 UI 库提供。
 
 首次上机只读探针（不调用 `drive_speed`，车轮不动）：
 
@@ -84,7 +98,7 @@ PYTHONPATH=/repo/ros2/tools/fake_robomaster \
 - 不运行 SLAM 时：map 与 odom 重合（静态变换），两个代价地图都是滚动窗口，由激光雷达填充。
 - **没有 ESP32 的 8 路超声**：`nav2_params.yaml` 的 `range_layer` 与碰撞监控的 8 个 range 源已删除，碰撞监控只用 `/scan`。EP 的 4 路 ToF（`sensor.sub_distance`）留作后续，映射后再加回。
 - 足迹先按 EP 车体 0.32 × 0.24 m 占位；车体、屏幕/雷达外伸实测后更新 `nav2_params.yaml` 与 `gateway_node.py` 的 `lengthM/widthM`。
-- 横移暂未启用：Nav2 反非全向配置、smoother y=0、网关拒绝横移，驱动 `y` 恒 0。
+- 横移只在手动遥控中启用：网页摇杆左右是 EP 麦轮横移，网关按 `manualDrive` 下发；Nav2 导航仍按差速路径规划（smoother y=0）。
 - `robomaster_base` 还发布 `/range/RF|RB|LF|LB`（EP 的 4 路 ToF，单位 m）和 `/battery_state`；ToF 默认**没有**接入碰撞监控/代价地图，实车确认方向映射后再在 `nav2_params.yaml` 里启用。
 - 标定参数在 `robot.launch.py`：`invert_vx`、`invert_wz`（EP 轴与 ROS 相反时）、`odom_vx_scale`、`odom_vy_scale`、`odom_wz_scale`（里程计尺度）。
 - 真车必须运行操作网关：它是 twist_mux 锁停话题的心跳来源，网关不在时底盘不会动。

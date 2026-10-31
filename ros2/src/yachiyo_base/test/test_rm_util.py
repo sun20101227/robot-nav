@@ -71,6 +71,14 @@ def test_limit_envelope_scales_the_coupled_pair():
     assert vx > 0 and wz > 0
 
 
+def test_limit_envelope_counts_lateral_velocity():
+    # The EP can strafe; lateral speed consumes the same envelope budget as forward speed.
+    assert limit_envelope(0.05, 0.05, 0.0, 0.10, 0.35) == (0.05, 0.05, 0.0, 1.0)
+    vx, vy, wz, scale = limit_envelope(0.08, 0.08, 0.0, 0.10, 0.35)
+    assert scale == pytest.approx(0.10 / 0.16)
+    assert abs(vx) + abs(vy) + abs(wz) * 0.35 == pytest.approx(0.10)
+
+
 def test_limit_envelope_rejects_non_finite():
     assert limit_envelope(float("nan"), 0.0, 0.1, 0.10, 0.35) == (0.0, 0.0, 0.0, 0.0)
     assert limit_envelope(0.1, float("inf"), 0.1, 0.10, 0.35) == (0.0, 0.0, 0.0, 0.0)

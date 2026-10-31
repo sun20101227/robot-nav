@@ -1,0 +1,59 @@
+/*!
+ * Tabler Icons 3.50.0 (subset) by tabler - https://tabler.io
+ * License - https://github.com/tabler/tabler-icons/blob/main/LICENSE (MIT)
+ * Only the glyphs used by this UI are embedded; regenerate from the npm package
+ * @tabler/icons-webfont@3.50.0 with fontTools subset, then rebuild this file.
+ */
+@font-face{font-family:"tabler-icons";font-style:normal;font-weight:400;font-display:block;src:url("./fonts/tabler-icons-subset.woff2") format("woff2");}
+@font-face{font-family:"tabler-icons-filled";font-style:normal;font-weight:400;font-display:block;src:url("./fonts/tabler-icons-filled-subset.woff2") format("woff2");}
+.ti{font-family:"tabler-icons" !important;speak:never;font-style:normal;font-weight:400;font-variant:normal;text-transform:none;line-height:1;-webkit-font-smoothing:antialiased;-moz-osx-font-smoothing:grayscale;display:inline-block;vertical-align:-.125em;}
+.ti-robot::before{content:"\f00b";}
+.ti-moon-stars::before{content:"\ece7";}
+.ti-sun::before{content:"\eb30";}
+.ti-device-desktop::before{content:"\ea89";}
+.ti-map::before{content:"\eae9";}
+.ti-alert-triangle::before{content:"\ea06";}
+.ti-flag::before{content:"\eaa6";}
+.ti-arrow-back-up::before{content:"\eb77";}
+.ti-arrow-forward-up::before{content:"\eb78";}
+.ti-player-stop::before{content:"\ed4a";}
+.ti-battery-2::before{content:"\ea30";}
+.ti-battery-3::before{content:"\ea31";}
+.ti-crosshair::before{content:"\ec3e";}
+.ti-compass::before{content:"\ea79";}
+.ti-activity::before{content:"\ed23";}
+.ti-clock::before{content:"\ea70";}
+.ti-lock::before{content:"\eae2";}
+.ti-shield-lock::before{content:"\ed58";}
+.ti-wifi::before{content:"\eb52";}
+.ti-refresh::before{content:"\eb13";}
+.ti-route::before{content:"\eb17";}
+.ti-info-circle::before{content:"\eac5";}
+.ti-phone::before{content:"\eb09";}
+.ti-plug-connected::before{content:"\f00a";}
+.ti-bolt::before{content:"\ea38";}
+.ti-arrows-move::before{content:"\f22f";}
+.ti-gauge::before{content:"\eab1";}
+.ti-current-location::before{content:"\ecef";}
+.ti-target-arrow::before{content:"\f51a";}
+.ti-radar-2::before{content:"\f016";}
+.ti-circle-dot::before{content:"\efb1";}
+.ti-grip-vertical::before{content:"\ec01";}
+.ti-chevron-down::before{content:"\ea5f";}
+.ti-x::before{content:"\eb55";}
+.ti-check::before{content:"\ea5e";}
+.ti-alert-circle::before{content:"\ea05";}
+.ti-antenna-bars-5::before{content:"\eccb";}
+.ti-plug-off::before{content:"\f180";}
+.ti-circle-check::before{content:"\ea67";}
+.ti-arrow-up::before{content:"\ea25";}
+.ti-arrow-down::before{content:"\ea16";}
+.ti-arrow-left::before{content:"\ea19";}
+.ti-arrow-right::before{content:"\ea1f";}
+.ti-player-play::before{content:"\ed46";}
+.ti-speedboat::before{content:"\ed93";}
+.ti-circle-filled::before{content:"\f671";font-family:"tabler-icons-filled" !important;}
+.ti-flag-filled::before{content:"\f67a";font-family:"tabler-icons-filled" !important;}
+.ti-alert-triangle-filled::before{content:"\f6f0";font-family:"tabler-icons-filled" !important;}
+.ti-player-stop-filled::before{content:"\f695";font-family:"tabler-icons-filled" !important;}
+.ti-square-filled::before{content:"\fc40";font-family:"tabler-icons-filled" !important;}
