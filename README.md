@@ -13,14 +13,14 @@ DJI RoboMaster EP 底盘 + 香橙派 5 Plus（Debian 12，ROS 2 Jazzy 在 Docker
 | `ros2/src/yachiyo_bringup` | 启动文件（`robot.launch.py` 真车，`sim.launch.py` Gazebo 仿真）、Nav2 / EKF / twist_mux 参数 |
 | `ros2/src/yachiyo_description` | URDF（EP 尺寸，部分为估计值） |
 | `ros2/deploy` | 部署：Debian 容器（`install_debian.sh`）或 Ubuntu 原生（`install_pi.sh`）、systemd、录包、自检 |
-| `ros2/tools` | 验收脚本：`sim_acceptance.py`、`operator_acceptance.py`、`base_acceptance.py`、`gateway_sim_acceptance.py` |
+| `ros2/tools` | 验收脚本：`sim_acceptance.py`、`operator_acceptance.py`、`base_acceptance.py`、`gateway_sim_acceptance.py`；实车检查：`ep_bench.py` |
 | `ros2/third_party/robomaster-sdk` | 官方 RoboMaster SDK（aarch64 修补） |
 | `tools/nav_mcp.py`、`nav_client.py` | 语音助手的 MCP 工具（查询 / 提议目标 / 锁停） |
 | `docs/` | 当前方案、操作卡、部署说明、验证记录；PDF 为历次方案存档 |
 
 ## 快速开始
 
-- 真车部署：[docs/debian-orangepi5plus.md](docs/debian-orangepi5plus.md)，上车操作：[docs/operation-card.md](docs/operation-card.md)
+- 真车部署：[docs/debian-orangepi5plus.md](docs/debian-orangepi5plus.md)，上车操作：[docs/operation-card.md](docs/operation-card.md)，第一次接真车：[docs/实车检查.md](docs/实车检查.md)
 - 电脑仿真（WSL）：[docs/a2-pc-simulation.md](docs/a2-pc-simulation.md)、[ros2/README.md](ros2/README.md)
 - 语音助手：[docs/assistant-mcp.md](docs/assistant-mcp.md)
 

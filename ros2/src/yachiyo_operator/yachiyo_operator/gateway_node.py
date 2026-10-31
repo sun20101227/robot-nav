@@ -72,6 +72,7 @@ class OperatorGateway(Node):
         self.pose = None
         self.path = []
         self.command = (0.0, 0.0)
+        self.command_time = -10.0
         self.collision = ""
         self.scan_min = None
         self.grid = None
@@ -199,9 +200,12 @@ class OperatorGateway(Node):
                         "estopPresent": v.get("estop_present", "True") == "True",
                         "tofText": v.get("tof", ""), "tofLimit": v.get("tof_limit", ""),
                         "imuValid": v.get("imu_valid") == "True", "faults": v.get("faults", ""),
-                        "pitchDeg": v.get("pitch_deg"), "rollDeg": v.get("roll_deg")},
+                        "pitchDeg": v.get("pitch_deg"), "rollDeg": v.get("roll_deg"),
+                        "values": dict(v)},          # every diagnostics key, for tools such as ep_bench.py
                 "pose": None if self.pose is None else {"x": self.pose[0], "y": self.pose[1], "yaw": self.pose[2]},
-                "path": self.path, "command": {"linear": self.command[0], "angular": self.command[1]},
+                # Nothing is published while nobody commands motion: an old message must not read as "moving".
+                "path": self.path, "command": ({"linear": self.command[0], "angular": self.command[1]}
+                                               if now - self.command_time < 0.5 else {"linear": 0.0, "angular": 0.0}),
                 "collision": self.collision,
                 "minClearanceM": self.scan_min, "mapRevision": self.map_revision,
                 "manual": mcu_state == "RUNNING" and self.nav_state != "NAVIGATING",
@@ -348,6 +352,7 @@ class OperatorGateway(Node):
 
     def _on_cmd(self, m: TwistStamped):
         self.command = (m.twist.linear.x, m.twist.angular.z)
+        self.command_time = time.monotonic()
 
     def _on_cm(self, m: CollisionMonitorState):
         self.collision = CM_ACTION.get(m.action_type, "") + (f"（{m.polygon_name}）" if m.action_type else "")

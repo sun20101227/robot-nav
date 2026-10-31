@@ -78,5 +78,11 @@ check "low disk space deletes old runs" "[ -z \"\$(ls -A $B | grep '^run-')\" ]"
 out=$(BAG_DIR=/ bash "$HERE/record_bag.sh" --prune 2>&1); rc=$?
 check "refuses a dangerous BAG_DIR" "[ $rc -eq 2 ] && echo '$out' | grep -q refusing"
 
+topics=$(TOF_LAYOUT='-,rear:-0.16:0:180, left:0:0.12:90' bash "$HERE/record_bag.sh" --topics)
+check "records the speed limit and every fitted ToF, no ESP32 ultrasonics" \
+  "echo '$topics' | grep -qx /speed_limit && echo '$topics' | grep -qx /range/tof_rear && echo '$topics' | grep -qx /range/tof_left \
+   && ! echo '$topics' | grep -q '/range/BL'"
+check "no TOF_LAYOUT: no ToF topics" "! TOF_LAYOUT= bash '$HERE/record_bag.sh' --topics | grep -q tof_"
+
 echo "$fails failure(s)"
 [ "$fails" -eq 0 ]

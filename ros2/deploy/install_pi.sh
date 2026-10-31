@@ -4,8 +4,8 @@
 #   sudo bash ros2/deploy/install_pi.sh [--user robot] [--no-build] [--start]
 # It installs: udev alias (/dev/ld19), /opt/yachiyo/*.sh, the two systemd services (enabled at boot),
 # /etc/yachiyo/robot.env (only if missing) and builds the workspace as the robot user.
-# Nothing here touches SSH keys, Wi-Fi or tokens. --start starts the services now (the ESP32 firmware still has
-# motors compiled out until the bench tests; the gateway starts LOCKED either way).
+# Nothing here touches SSH keys, Wi-Fi or tokens. --start starts the services now (everything starts LOCKED:
+# nothing moves until a person clears, slides to start and presses start on the car).
 #   --root DIR  stage every file under DIR instead of / (to check the result on a PC); implies --no-build, no systemctl.
 set -euo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"

@@ -25,6 +25,7 @@ exec docker run --rm \
   -e BAG_MAX_TOTAL_MB \
   -e BAG_SPLIT_MB \
   -e BAG_MIN_FREE_MB \
+  -e TOF_LAYOUT \
   -e ROS_AUTOMATIC_DISCOVERY_RANGE \
   -e ROS_DOMAIN_ID \
   "$YACHIYO_IMAGE" /opt/yachiyo/record_bag.sh

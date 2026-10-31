@@ -5,16 +5,24 @@
 # Recording problems never touch the robot service.
 #   record_bag.sh             record (needs ROS)
 #   record_bag.sh --prune     only apply the retention rules (no ROS needed; used by the tests)
+#   record_bag.sh --topics    print the recorded topics (used by the tests)
 set -eo pipefail
 BAG_DIR="${BAG_DIR:-$HOME/bags}"
 BAG_KEEP_RUNS="${BAG_KEEP_RUNS:-10}"
 BAG_MAX_TOTAL_MB="${BAG_MAX_TOTAL_MB:-4000}"
 BAG_SPLIT_MB="${BAG_SPLIT_MB:-200}"
 BAG_MIN_FREE_MB="${BAG_MIN_FREE_MB:-2000}"
-TOPICS=(/odom /odometry/filtered /imu/data /scan
-        /range/BLC /range/BL /range/BR /range/BRC /range/RF /range/RB /range/LB /range/LF
+TOPICS=(/odom /odometry/filtered /imu/data /scan /speed_limit
         /diagnostics /cmd_vel /cmd_vel_muxed /cmd_vel_teleop /cmd_vel_nav_smoothed /operator_lock
         /collision_monitor_state /plan /tf /tf_static /navigate_to_pose/_action/status)
+
+# Fitted EP ToF sensors (same TOF_LAYOUT as the robot service): name:x:y:yaw_deg per port -> /range/tof_<name>.
+IFS=',' read -r -a _tof <<< "${TOF_LAYOUT:-}"
+for _entry in "${_tof[@]}"; do
+  _name="${_entry%%:*}"; _name="${_name// /}"
+  [ -n "$_name" ] && [ "$_name" != "-" ] && TOPICS+=("/range/tof_${_name}")
+done
+if [ "${1:-}" = "--topics" ]; then printf '%s\n' "${TOPICS[@]}"; exit 0; fi
 
 case "$BAG_DIR" in
   ""|/|/home|/home/*/|"$HOME"|"$HOME/") echo "refusing BAG_DIR=$BAG_DIR" >&2; exit 2 ;;

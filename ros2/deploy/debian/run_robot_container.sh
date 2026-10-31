@@ -3,9 +3,10 @@
 #
 # The container shares the host network namespace (the operator page is reached at <board>:8766 and ROS stays on
 # loopback) and the host IPC namespace (Fast DDS shared memory). /dev is bind-mounted and only tty devices are
-# allowed through the device cgroup, so a re-plugged ESP32/LD19 is visible without restarting the container.
+# allowed through the device cgroup, so a re-plugged LD19 is visible without restarting the container.
 #
-# A container restart never resumes motion: the gateway starts LOCKED and the ESP32 locks itself on link loss.
+# A container restart never resumes motion: the gateway and robomaster_base both start LOCKED (EP link loss locks
+# the base too); a person must clear, slide to start and press start on the car.
 set -euo pipefail
 
 : "${YACHIYO_IMAGE:?set YACHIYO_IMAGE in /etc/yachiyo/robot.env}"

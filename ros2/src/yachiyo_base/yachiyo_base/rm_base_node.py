@@ -412,6 +412,10 @@ class RmBase(Node):
             KeyValue(key="speed_limit_mps", value=f"{self.speed_limit():.2f}"),
             KeyValue(key="tof", value=self._tof_text()),
             KeyValue(key="tof_limit", value=self.tof_reason if self.safety.state == RUNNING else ""),
+            # For the bench check (ep_bench.py): the SDK's raw gyro z (unit undocumented) next to the yaw rate
+            # derived from the attitude (rad/s); their ratio while the car is turned tells the gyro's unit.
+            KeyValue(key="gyro_z_raw", value=f"{self.link.snapshot()[2][5]:.4f}"),
+            KeyValue(key="yaw_rate_attitude", value=f"{self._twist[2]:.4f}"),
         ]
         arr = DiagnosticArray()
         arr.header.stamp = self.get_clock().now().to_msg()
